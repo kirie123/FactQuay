@@ -11,6 +11,15 @@ CREATE TABLE IF NOT EXISTS identities (
  expires timestamptz NOT NULL, revoked boolean NOT NULL DEFAULT false,
  UNIQUE(tenant,domain,actor)
 );
+ALTER TABLE identities ADD COLUMN IF NOT EXISTS sponsor text;
+ALTER TABLE identities ADD COLUMN IF NOT EXISTS purpose text NOT NULL DEFAULT '';
+CREATE OR REPLACE VIEW effective_members AS
+ SELECT i.* FROM identities i
+ WHERE NOT i.revoked AND i.expires>clock_timestamp() AND
+ (i.sponsor IS NULL OR EXISTS(
+ SELECT FROM identities p WHERE p.tenant=i.tenant AND p.domain=i.domain AND p.actor=i.sponsor
+ AND NOT p.revoked AND p.expires>clock_timestamp() AND p.sponsor IS NULL AND p.kind IN ('sales','manager')
+ ));
 CREATE TABLE IF NOT EXISTS objects (
  tenant text NOT NULL, domain text NOT NULL, id text NOT NULL,
  collection text NOT NULL, revision bigint NOT NULL DEFAULT 1,

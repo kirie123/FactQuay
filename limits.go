@@ -105,7 +105,7 @@ func workClass(path string) (string, int, int) {
 }
 func (s *service) admit(q *request, r *http.Request, digest []byte) func() {
 	var actor, role string
-	e := s.db.QueryRow(q, "select tenant,actor,kind from identities where digest=$1 and not revoked and expires>clock_timestamp()", digest).Scan(&q.tenant, &actor, &role)
+	e := s.db.QueryRow(q, "select tenant,actor,kind from effective_members where digest=$1", digest).Scan(&q.tenant, &actor, &role)
 	if e != nil {
 		if !errors.Is(e, pgx.ErrNoRows) {
 			fail(503, "UNAVAILABLE")

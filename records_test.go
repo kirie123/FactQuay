@@ -570,6 +570,29 @@ func TestRecords(t *testing.T) {
 		}
 		request(rep, "proposals", M{"kind": "exception.create", "values": M{"title": "missing batch"}, "inference": "late"}, 422)
 	})
+	t.Run("agent delegation", func(t *testing.T) {
+		ts := httptest.NewServer(s)
+		defer ts.Close()
+		operator := client{base: ts.URL, token: issue(b, "delegates", "admin")}
+		mgr := issue(b, "delegates", "manager")
+		supervisor := call(mgr, "GET", "context", "", "", 200).str("actor")
+		delegated := uid()
+		data := M{"ttl_minutes": 20, "sponsor": supervisor, "actor": "helper", "purpose": "proposal", "role": "analyst", "digest": hex.EncodeToString(hash(delegated))}
+		result, status := operator.invoke(ctx, endpoints[0], "", uid(), data)
+		if status != 200 {
+			t.Fatal(status, result)
+		}
+		if call(delegated, "GET", "context", "", "", 200).str("sponsor") != supervisor {
+			t.Fatal("missing sponsor")
+		}
+		proposal := call(delegated, "POST", "proposals", uid(), `{"kind":"hypothesis.create","values":{"title":"Work"},"inference":"possible"}`, 202)
+		call(mgr, "POST", "proposals/"+proposal.str("proposal_id")+"/decisions", uid(), `{"decision":"approved","proposal_revision":1}`, 403)
+		_, status = operator.invoke(ctx, endpoints[1], "", uid(), M{"actor": supervisor})
+		if status != 200 {
+			t.Fatal(status)
+		}
+		call(delegated, "GET", "context", "", "", 401)
+	})
 	path := "records/" + id
 	call("bad", "GET", "context", "", "", 401)
 	call(x, "GET", path, "", "", 200)

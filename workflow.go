@@ -80,6 +80,10 @@ func (q *request) workflow(r *http.Request, p []string) M {
 		if q.op == "POST /v1/proposals/preview" {
 			return M{"changes": data, "requires": "manager"}
 		}
+		if q.sponsor != "" {
+			data["sponsor"] = q.sponsor
+			data["purpose"] = q.purpose
+		}
 		data["expires_at"] = time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339)
 		prop := q.save(record{Collection: "proposals", Owner: q.actor, State: "pending_review", Data: data}, "proposal.created")
 		q.status = 202
@@ -196,7 +200,7 @@ func (q *request) decide(id string) M {
 		fail(409, "ALREADY_DECIDED")
 	}
 	equalRevision(in["proposal_revision"], prop.Revision)
-	if prop.Owner == q.actor {
+	if prop.Owner == q.actor || prop.Data.str("sponsor") == q.actor {
 		fail(403, "FORBIDDEN")
 	}
 	decision := in.str("decision")
@@ -208,7 +212,7 @@ func (q *request) decide(id string) M {
 	}
 	if decision == "approved" {
 		var active bool
-		check(q.row("select exists(select from identities where tenant=$1 and domain=$2 and actor=$3 and not revoked and expires>clock_timestamp())", q.tenant, q.domain, prop.Owner).Scan(&active))
+		check(q.row("select exists(select from effective_members where tenant=$1 and domain=$2 and actor=$3)", q.tenant, q.domain, prop.Owner).Scan(&active))
 		if !active {
 			fail(403, "FORBIDDEN")
 		}

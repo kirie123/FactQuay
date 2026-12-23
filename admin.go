@@ -41,7 +41,16 @@ func (q *request) admin() M {
 		require(e == nil && len(digest) == 32)
 		ttl := integer(q.input["ttl_minutes"])
 		require(ttl > 0 && ttl <= 1440)
-		tag, e := q.tx.Exec(q, "insert into identities values($1,$2,$3,$4,$5,clock_timestamp()+make_interval(mins=>$6),false) on conflict do nothing", digest, q.tenant, actor, q.domain, role, ttl)
+		sponsor, purpose := q.input.str("sponsor"), q.input.str("purpose")
+		if sponsor != "" {
+			require(role == "analyst" && len(purpose) > 0 && len(purpose) <= 256 && ttl <= 60)
+			var permitted bool
+			check(q.row("select exists(select from effective_members where tenant=$1 and domain=$2 and actor=$3 and sponsor is null and kind in ('sales','manager'))", q.tenant, q.domain, sponsor).Scan(&permitted))
+			if !permitted {
+				fail(403, "FORBIDDEN")
+			}
+		}
+		tag, e := q.tx.Exec(q, "insert into identities(digest,tenant,actor,domain,kind,expires,revoked,sponsor,purpose) values($1,$2,$3,$4,$5,clock_timestamp()+make_interval(mins=>$6),false,nullif($7::text,''),$8) on conflict do nothing", digest, q.tenant, actor, q.domain, role, ttl, sponsor, purpose)
 		check(e)
 		if tag.RowsAffected() != 1 {
 			fail(409, "IDENTITY_CONFLICT")

@@ -71,7 +71,7 @@ func (q *request) route(r *http.Request) M {
 	}
 	in := q.input
 	if q.op == "GET /v1/context" {
-		return M{"tenant": q.tenant, "domain": q.domain, "actor": q.actor, "role": q.role}
+		return M{"tenant": q.tenant, "domain": q.domain, "actor": q.actor, "role": q.role, "sponsor": q.sponsor, "purpose": q.purpose}
 	}
 	if q.op == "POST /v1/records/aggregate" {
 		q.allow("manager")

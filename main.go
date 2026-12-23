@@ -63,7 +63,8 @@ func require(b bool) {
 }
 
 type request struct {
-	pending []change
+	sponsor, purpose string
+	pending          []change
 	context.Context
 	tx                                        pgx.Tx
 	tenant, domain, actor, role, op, key, rid string
@@ -162,7 +163,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		q.exec("select policy from tenants where id=$1 for share", q.tenant)
 	}
-	err = q.row("select domain,actor,kind from identities where digest=$1 and tenant=$2 and not revoked and expires>clock_timestamp()", digest, q.tenant).Scan(&q.domain, &q.actor, &q.role)
+	err = q.row("select domain,actor,kind,coalesce(sponsor,''),purpose from effective_members where digest=$1 and tenant=$2", digest, q.tenant).Scan(&q.domain, &q.actor, &q.role, &q.sponsor, &q.purpose)
 	if errors.Is(err, pgx.ErrNoRows) {
 		fail(401, "UNAUTHENTICATED")
 	}
@@ -195,7 +196,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var valid bool
-	check(q.row("select exists(select from identities where digest=$1 and expires>clock_timestamp() and not revoked)", digest).Scan(&valid))
+	check(q.row("select exists(select from effective_members where digest=$1)", digest).Scan(&valid))
 	if !valid {
 		fail(401, "UNAUTHENTICATED")
 	}
