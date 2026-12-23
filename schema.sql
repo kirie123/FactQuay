@@ -23,6 +23,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS project_keys ON objects(tenant,domain,collecti
 CREATE UNIQUE INDEX IF NOT EXISTS template_keys ON objects(tenant,domain,collection,(data->>'business_key')) WHERE data ? 'business_key';
 CREATE UNIQUE INDEX IF NOT EXISTS registered_company ON objects(tenant,domain,(data->>'jurisdiction'),(data->>'registration')) WHERE collection='companies';
 CREATE UNIQUE INDEX IF NOT EXISTS payment_reference ON objects(tenant,domain,(data->>'payment_ref')) WHERE collection='payments';
+CREATE INDEX IF NOT EXISTS collection_page ON objects(tenant,domain,collection,id);
+CREATE INDEX IF NOT EXISTS open_queue ON objects(tenant,domain,id) WHERE state='pending_review';
+CREATE INDEX IF NOT EXISTS unassigned ON objects(tenant,domain,id) WHERE state='open' AND owner='' AND collection='candidates';
+CREATE INDEX IF NOT EXISTS parent_edges ON objects(tenant,domain,(data->>'parent'),id);
 CREATE INDEX IF NOT EXISTS listing ON objects(tenant,domain,collection,updated,id);
 CREATE INDEX IF NOT EXISTS assignments ON objects(tenant,domain,collection,owner,state,id);
 CREATE TABLE IF NOT EXISTS versions (
@@ -62,6 +66,7 @@ CREATE TABLE IF NOT EXISTS extracts(
  FOREIGN KEY(tenant,domain,watch_id) REFERENCES watches
 );
 CREATE INDEX IF NOT EXISTS extract_reference ON extracts(tenant,domain,observation) WHERE observation IS NOT NULL;
+CREATE INDEX IF NOT EXISTS extraction_queue ON extracts(tenant,domain,watch_id,created,id) WHERE state IN ('ready','leased');
 CREATE INDEX IF NOT EXISTS ready_work ON extracts(tenant,domain,watch_id,state,created);
 CREATE TABLE IF NOT EXISTS subscriptions(
  tenant text NOT NULL,domain text NOT NULL,id text NOT NULL,
