@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS audit (
  tenant text NOT NULL, domain text NOT NULL, actor text NOT NULL, op text NOT NULL,
  request_id text NOT NULL, status int NOT NULL, created timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+CREATE INDEX IF NOT EXISTS audit_recent ON audit(tenant,domain,created DESC);
 CREATE TABLE IF NOT EXISTS watches(
  tenant text NOT NULL,domain text NOT NULL,id text NOT NULL,
  collector text NOT NULL, generation int NOT NULL DEFAULT 0, lease_id text NOT NULL DEFAULT '',

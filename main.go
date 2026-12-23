@@ -101,12 +101,17 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rid := uid()
+	var q *request
+	w.Header().Set("X-Request-ID", rid)
 	defer func() {
 		if p := recover(); p != nil {
 			f, ok := p.(fault)
 			if !ok {
 				log.Printf("request %s failed %T", rid, p)
 				f = fault{503, "UNAVAILABLE"}
+			}
+			if q != nil && q.actor != "" && q.tenant != "" && q.domain != "" {
+				s.auditDenied(q, f.status)
 			}
 			if f.status == 429 || f.status == 503 {
 				w.Header().Set("Retry-After", "1")
@@ -124,7 +129,8 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(auth, "Bearer ") {
 		fail(401, "UNAUTHENTICATED")
 	}
-	q := &request{Context: ctx, rid: rid, status: 200, input: M{}, op: r.Method + " " + r.URL.Path, key: r.Header.Get("Idempotency-Key")}
+	require(len(r.URL.Path) < 512)
+	q = &request{Context: ctx, rid: rid, status: 200, input: M{}, op: r.Method + " " + r.URL.Path, key: r.Header.Get("Idempotency-Key")}
 	limit := int64(256 << 10)
 	if r.URL.Path == "/v1/ingest-batches" {
 		limit = 1 << 20
@@ -188,6 +194,11 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			q.exec("update receipts set response=$1,status=$2 where id=$3", out, q.status, receipt)
 		}
 	}
+	var valid bool
+	check(q.row("select exists(select from identities where digest=$1 and expires>clock_timestamp() and not revoked)", digest).Scan(&valid))
+	if !valid {
+		fail(401, "UNAUTHENTICATED")
+	}
 	q.exec("insert into audit(tenant,domain,actor,op,request_id,status) values($1,$2,$3,$4,$5,$6)", q.tenant, q.domain, q.actor, q.op, rid, q.status)
 	q.flush()
 	encoded, e := json.Marshal(out)
@@ -199,6 +210,27 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	send(w, q.status, out)
 }
 
+// A rejected request has already rolled back. Audit it separately with a bounded deadline.
+func (s *service) auditDenied(q *request, status int) {
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	tx, e := s.db.Begin(ctx)
+	if e != nil {
+		log.Printf("audit unavailable %s", q.rid)
+		return
+	}
+	defer tx.Rollback(context.Background())
+	_, e = tx.Exec(ctx, "select set_config('fq.tenant',$1,true),set_config('fq.domain',$2,true)", q.tenant, q.domain)
+	if e == nil {
+		_, e = tx.Exec(ctx, "insert into audit(tenant,domain,actor,op,request_id,status) values($1,$2,$3,$4,$5,$6)", q.tenant, q.domain, q.actor, q.op, q.rid, status)
+	}
+	if e == nil {
+		e = tx.Commit(ctx)
+	}
+	if e != nil {
+		log.Printf("audit unavailable %s", q.rid)
+	}
+}
 func main() {
 	if len(os.Args) > 1 && os.Args[1] != "rotate" && os.Args[1] != "issue" && os.Args[1] != "migrate" {
 		os.Exit(cli(os.Args[1:]))

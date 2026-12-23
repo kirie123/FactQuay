@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"github.com/jackc/pgx/v5"
 	"net/http"
 	"strings"
 	"sync"
@@ -105,7 +107,7 @@ func (s *service) admit(q *request, r *http.Request, digest []byte) func() {
 	var actor, role string
 	e := s.db.QueryRow(q, "select tenant,actor,kind from identities where digest=$1 and not revoked and expires>clock_timestamp()", digest).Scan(&q.tenant, &actor, &role)
 	if e != nil {
-		if q.Context.Err() != nil {
+		if !errors.Is(e, pgx.ErrNoRows) {
 			fail(503, "UNAVAILABLE")
 		}
 		fail(401, "UNAUTHENTICATED")

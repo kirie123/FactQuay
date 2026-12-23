@@ -25,6 +25,13 @@ func (t authTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(req)
 }
 
+func TestStdioWorker(t *testing.T) {
+	if os.Getenv("FQ_CHILD") == "1" {
+		os.Args = []string{"factquay", "mcp"}
+		main()
+	}
+}
+
 //go:embed grants.sql
 var grants string
 
@@ -147,6 +154,20 @@ func TestRecords(t *testing.T) {
 			check(e)
 			if result.IsError {
 				t.Fatal("context failed")
+			}
+		})
+		t.Run("stdio", func(t *testing.T) {
+			path, err := os.Executable()
+			check(err)
+			cmd := process.Command(path, "-test.run=^TestStdioWorker$")
+			cmd.Env = []string{"FQ_CHILD=1", "FQ_URL=" + ts.URL, "FQ_TOKEN=" + token, "SYSTEMROOT=" + os.Getenv("SYSTEMROOT")}
+			con, e := mcp.NewClient(&mcp.Implementation{Name: "stdio-test", Version: "1"}, nil).Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
+			check(e)
+			defer con.Close()
+			result, e := con.CallTool(ctx, &mcp.CallToolParams{Name: "fq_context", Arguments: M{}})
+			check(e)
+			if result.IsError {
+				t.Fatal("stdio failed")
 			}
 		})
 		server := c.bridge(ctx)
@@ -376,6 +397,15 @@ func TestRecords(t *testing.T) {
 			if status != v.want {
 				t.Error(status, result)
 			}
+		}
+	})
+	t.Run("denied audit", func(t *testing.T) {
+		viewer := issue(b, "rejected", "analyst")
+		call(viewer, "POST", "records/test/activities", uid(), `{"note":"x"}`, 403)
+		var count int
+		check(admin.QueryRow(ctx, "select count(*) from audit where tenant=$1 and domain='rejected' and status=403", b).Scan(&count))
+		if count != 1 {
+			t.Errorf("expected a single denied operation, got %d", count)
 		}
 	})
 	t.Run("pagination and scoped actions", func(t *testing.T) {
