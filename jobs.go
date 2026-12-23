@@ -16,8 +16,14 @@ func (q *request) jobs(r *http.Request, p []string) M {
 		kind, c := in.str("kind"), in.str("collection")
 		_, ok := collections[c]
 		require(ok && (kind == "export" || kind == "import" && c == "observations"))
+		q.exec("select pg_advisory_xact_lock(hashtextextended($1,0))", q.tenant+" jobs")
+		var busy bool
+		check(q.row("select exists(select from jobs where state not in ('complete','cancelled') and expires>now() and policy=$1)", policy).Scan(&busy))
+		if busy {
+			fail(429, "RATE_LIMITED")
+		}
 		id := uid()
-		q.exec("insert into jobs(tenant,domain,id,actor,kind,state,policy,collection) values($1,$2,$3,$4,$5,'active',$6,$7)", q.tenant, q.domain, id, q.actor, kind, policy, c)
+		q.exec("insert into jobs(tenant,domain,id,actor,kind,state,policy,collection,total_bytes,total_parts,total_rows) values($1,$2,$3,$4,$5,'active',$6,$7,0,0,0)", q.tenant, q.domain, id, q.actor, kind, policy, c)
 		if kind == "export" {
 			tag, e := q.tx.Exec(q, "insert into job_manifest select tenant,domain,$1,id,revision from objects where collection=$2 limit 100001", id, c)
 			check(e)
@@ -39,7 +45,7 @@ func (q *request) jobs(r *http.Request, p []string) M {
 	}
 	var parts int
 	var size int64
-	check(q.row("select count(*),coalesce(sum(octet_length(payload::text)),0) from chunks where job=$1", id).Scan(&parts, &size))
+	check(q.row("select total_parts,total_bytes from jobs where id=$1", id).Scan(&parts, &size))
 	if len(p) == 3 && r.Method == "GET" {
 		return M{"status": state, "kind": kind, "parts": parts, "bytes": size, "collection": c}
 	}
@@ -90,14 +96,14 @@ func (q *request) jobs(r *http.Request, p []string) M {
 		added := 0
 		for _, v := range items {
 			var exists bool
-			check(q.row("select exists(select from objects where collection='observations' and data @> $1::jsonb)", v).Scan(&exists))
+			check(q.row("select exists(select from objects where collection='observations' and data->>'source_version_id'=$1::jsonb->>'source_version_id' and data @> $1::jsonb)", v).Scan(&exists))
 			if exists {
 				continue
 			}
 			q.save(record{Collection: "observations", State: "pending_review", Owner: q.actor, Data: v}, "observation.imported")
 			added++
 		}
-		q.exec("delete from chunks where job=$1 and part=(select min(part) from chunks where job=$1)", id)
+		q.exec("with consumed as (delete from chunks where job=$1 and part=(select min(part) from chunks where job=$1) returning payload) update jobs set total_parts=total_parts-1,total_rows=total_rows-jsonb_array_length(payload),total_bytes=total_bytes-octet_length(payload::text) from consumed where id=$1", id)
 		if parts == 1 {
 			set("complete")
 		} else {
@@ -136,6 +142,11 @@ func (q *request) storePart(id string, part int, size int64, items []any) {
 	if size+int64(len(raw)) > 256<<20 || part >= 10000 {
 		fail(413, "PAYLOAD_TOO_LARGE")
 	}
-	q.exec("insert into chunks values($1,$2,$3,$4,$5)", q.tenant, q.domain, id, part, items)
+	var total int64
+	var count int
+	check(q.row("with stored as (insert into chunks values($1,$2,$3,$4,$5) returning payload) update jobs set total_parts=total_parts+1,total_bytes=total_bytes+octet_length(payload::text),total_rows=total_rows+jsonb_array_length(payload) from stored where id=$3 returning total_bytes,total_rows", q.tenant, q.domain, id, part, items).Scan(&total, &count))
+	if total > 256<<20 || count > 100000 {
+		fail(413, "PAYLOAD_TOO_LARGE")
+	}
 
 }

@@ -88,6 +88,11 @@ CREATE TABLE IF NOT EXISTS chunks(
  payload jsonb NOT NULL,
  PRIMARY KEY(tenant,domain,job,part),FOREIGN KEY(tenant,domain,job) REFERENCES jobs ON DELETE CASCADE
 );
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS total_bytes bigint;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS total_parts int;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS total_rows int;
+UPDATE jobs j SET (total_bytes,total_parts,total_rows)=(SELECT coalesce(sum(octet_length(payload::text)),0),count(*),coalesce(sum(jsonb_array_length(payload)),0) FROM chunks c WHERE c.job=j.id AND c.tenant=j.tenant AND c.domain=j.domain) WHERE total_parts IS NULL;
+CREATE INDEX IF NOT EXISTS observation_source ON objects(tenant,domain,(data->>'source_version_id')) WHERE collection='observations';
 CREATE TABLE IF NOT EXISTS job_manifest (
 tenant text NOT NULL, domain text NOT NULL, subscription text NOT NULL, id text NOT NULL, revision bigint NOT NULL,
 PRIMARY KEY(tenant,domain,subscription,id), FOREIGN KEY(tenant,domain,subscription) REFERENCES jobs ON DELETE CASCADE);
