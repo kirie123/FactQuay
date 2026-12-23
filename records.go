@@ -44,8 +44,25 @@ func (q *request) save(v record, kind string) record {
 	}
 	v.Revision++
 	q.exec("insert into versions values($1,$2,$3,$4,$5)", q.tenant, q.domain, v.ID, v.Revision, v)
-	q.exec("with n as(insert into stream_heads(id,head) values($1,1) on conflict(id) do update set head=stream_heads.head+1 returning head) insert into events(tenant,domain,pos,id,revision,kind) select $1,$2,head,$3,$4,$5 from n", q.tenant, q.domain, v.ID, v.Revision, kind)
+	q.pending = append(q.pending, change{v.ID, v.Revision, kind})
 	return v
+}
+
+type change struct {
+	id       string
+	revision int
+	kind     string
+}
+
+func (q *request) flush() {
+	if len(q.pending) == 0 {
+		return
+	}
+	var head int64
+	check(q.row("insert into stream_heads(id,head) values($1,$2) on conflict(id) do update set head=stream_heads.head+excluded.head returning head", q.tenant, len(q.pending)).Scan(&head))
+	for i, c := range q.pending {
+		q.exec("insert into events(tenant,domain,pos,id,revision,kind) values($1,$2,$3,$4,$5,$6)", q.tenant, q.domain, head-int64(len(q.pending)-i-1), c.id, c.revision, c.kind)
+	}
 }
 func (q *request) route(r *http.Request) M {
 	p := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
@@ -85,6 +102,7 @@ func (q *request) route(r *http.Request) M {
 			return M{"record": v}
 		}
 		if len(p) == 4 && r.Method == "POST" && p[3] == "activities" {
+			q.allow("manager", "sales", "engineer")
 			v := q.get(p[2], true)
 			require(v.State == "open" && in.str("note") != "")
 			return M{"activity": q.save(record{Collection: "activities", Owner: q.actor, Data: M{"parent": v.ID, "note": in.str("note")}}, "activity.created")}

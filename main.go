@@ -53,6 +53,7 @@ func require(b bool) {
 }
 
 type request struct {
+	pending []change
 	context.Context
 	tx                                        pgx.Tx
 	tenant, domain, actor, role, op, key, rid string
@@ -149,7 +150,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	check(err)
 	q.exec("select set_config('fq.tenant',$1,true),set_config('fq.domain',$2,true)", q.tenant, q.domain)
-	write := r.Method != "GET" && q.op != "POST /v1/records/search" && q.op != "POST /v1/proposals/preview"
+	write := r.Method != "GET" && q.op != "POST /v1/records/search" && q.op != "POST /v1/proposals/preview" && !strings.HasSuffix(r.URL.Path, "/confirmations") && !strings.HasSuffix(r.URL.Path, "/confirmations/")
 	var out M
 	var receipt string
 	if write {
@@ -176,6 +177,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	q.exec("insert into audit(tenant,domain,actor,op,request_id,status) values($1,$2,$3,$4,$5,$6)", q.tenant, q.domain, q.actor, q.op, rid, q.status)
+	q.flush()
 	check(tx.Commit(ctx))
 	send(w, q.status, out)
 }

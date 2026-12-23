@@ -53,7 +53,11 @@ async function show(id){
  d.replaceChildren(el('h2',v.data.title||v.collection),el('small',v.id+' · v'+v.revision+' · '+v.state),el('pre',JSON.stringify(v.data,null,2)))
  const actions=el('div','','actions');d.append(actions)
  const refresh=()=>load(queue,$('heading').textContent)
- const submit=(path,body)=>async()=>{if(!confirm('确认本次操作？'))return;await api(path,body);await refresh()}
+ const submit=(path,body)=>async()=>{if(path.endsWith('/decisions')){
+ const challenge=await api('proposals/'+id+'/confirmations',body)
+ body.confirmation=challenge.confirmation
+ }
+ if(!confirm('确认本次操作？'))return;await api(path,body);await refresh()}
  if(queue==='unassigned'&&['sales','manager'].includes(who.role))actions.append(button('认领',submit('records/'+id+'/assignments',{revision:v.revision}),'primary'))
  if(v.collection==='proposals'&&v.state==='pending_review'&&who.role==='manager'){
  if(v.data.parent){

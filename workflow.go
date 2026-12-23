@@ -80,6 +80,17 @@ func (q *request) workflow(r *http.Request, p []string) M {
 		if p[1] == "observations" && p[3] == "reviews" {
 			return q.reviewObservation(p[2])
 		}
+		if p[1] == "proposals" && p[3] == "confirmations" {
+			q.allow("manager")
+			v := q.get(p[2], false)
+			require(v.Collection == "proposals")
+			equalRevision(in["proposal_revision"], v.Revision)
+			decision := in.str("decision")
+			require(decision == "approved" || decision == "rejected" || decision == "needs_evidence")
+			code := uid()
+			q.exec("insert into approvals select $1,$2,$3,$4,$5,$6,policy,$7,now()+interval '90 seconds' from tenants where id=$1", q.tenant, q.domain, q.actor, v.ID, v.Revision, decision, hash(code))
+			return M{"confirmation": code, "proposal": v}
+		}
 		if p[1] == "proposals" && p[3] == "decisions" {
 			return q.decide(p[2])
 		}
@@ -147,6 +158,11 @@ func (q *request) decide(id string) M {
 	}
 	decision := in.str("decision")
 	require(decision == "approved" || decision == "rejected" || decision == "needs_evidence")
+	tag, err := q.tx.Exec(q, "delete from approvals where actor=$1 and proposal=$2 and revision=$3 and decision=$4 and token=$5 and expires>clock_timestamp() and policy=(select policy from tenants where id=$6)", q.actor, prop.ID, prop.Revision, decision, hash(in.str("confirmation")), q.tenant)
+	check(err)
+	if tag.RowsAffected() != 1 {
+		fail(403, "CONFIRMATION_REQUIRED")
+	}
 	if decision == "approved" {
 		var active bool
 		check(q.row("select exists(select from identities where tenant=$1 and domain=$2 and actor=$3 and not revoked and expires>clock_timestamp())", q.tenant, q.domain, prop.Owner).Scan(&active))

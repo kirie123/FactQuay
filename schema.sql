@@ -88,10 +88,14 @@ CREATE TABLE IF NOT EXISTS chunks(
 CREATE TABLE IF NOT EXISTS job_manifest (
 tenant text NOT NULL, domain text NOT NULL, subscription text NOT NULL, id text NOT NULL, revision bigint NOT NULL,
 PRIMARY KEY(tenant,domain,subscription,id), FOREIGN KEY(tenant,domain,subscription) REFERENCES jobs ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS approvals(
+ tenant text NOT NULL,domain text NOT NULL,actor text NOT NULL,proposal text NOT NULL,
+ revision int NOT NULL,decision text NOT NULL,policy bigint NOT NULL,token bytea NOT NULL,
+ expires timestamptz NOT NULL, PRIMARY KEY(tenant,domain,actor,token));
 DO $$
 DECLARE tab text;
 BEGIN
- FOREACH tab IN ARRAY ARRAY['job_manifest','jobs','chunks','subscriptions','manifests','actions','watches','extracts','objects','versions','events','receipts','audit'] LOOP
+ FOREACH tab IN ARRAY ARRAY['approvals','job_manifest','jobs','chunks','subscriptions','manifests','actions','watches','extracts','objects','versions','events','receipts','audit'] LOOP
  EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',tab);
  EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',tab);
  EXECUTE format('DROP POLICY IF EXISTS scope ON %I',tab);

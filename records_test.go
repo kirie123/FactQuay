@@ -96,7 +96,11 @@ func TestRecords(t *testing.T) {
 		old := propose("1")
 		add(first)
 		decision := `{"proposal_revision":1,"decision":"approved"}`
-		stale := call(manager, "POST", "proposals/"+old+"/decisions", uid(), decision, 409)
+		confirm := func(tok, path string) string {
+			result := call(tok, "POST", strings.TrimSuffix(path, "decisions")+"confirmations", uid(), decision, 200)
+			return strings.TrimSuffix(decision, "}") + ",\"confirmation\":\"" + result.str("confirmation") + "\"}"
+		}
+		stale := call(manager, "POST", "proposals/"+old+"/decisions", uid(), confirm(manager, "proposals/"+old+"/decisions"), 409)
 		if stale.str("code") != "STALE_EVIDENCE" {
 			t.Error(stale)
 		}
@@ -105,7 +109,7 @@ func TestRecords(t *testing.T) {
 		var wg sync.WaitGroup
 		for _, tok := range []string{manager, second} {
 			wg.Add(1)
-			go func() { defer wg.Done(); call(tok, "POST", path, uid(), decision, 200, 409) }()
+			go func() { defer wg.Done(); call(tok, "POST", path, uid(), confirm(tok, path), 200, 409) }()
 		}
 		wg.Wait()
 		var n int
