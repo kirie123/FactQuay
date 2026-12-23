@@ -88,11 +88,6 @@ func send(w http.ResponseWriter, status int, m M) {
 	_ = json.NewEncoder(w).Encode(m)
 }
 
-type service struct {
-	db    *pgxpool.Pool
-	slots chan struct{}
-}
-
 func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" && r.URL.Path == "/" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -108,6 +103,9 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				log.Printf("request %s failed %T", rid, p)
 				f = fault{503, "UNAVAILABLE"}
+			}
+			if f.status == 429 || f.status == 503 {
+				w.Header().Set("Retry-After", "1")
 			}
 			send(w, f.status, M{"code": f.code, "request_id": rid})
 		}
@@ -130,6 +128,9 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/v1/ingest-batches" {
 		limit = 1 << 20
 	}
+	digest := hash(auth[7:])
+	release := s.admit(q, r, digest)
+	defer release()
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		fail(413, "PAYLOAD_TOO_LARGE")
@@ -144,7 +145,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	q.tx = tx
 	defer tx.Rollback(context.Background())
 	q.exec("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='2s'")
-	digest := hash(auth[7:])
+
 	if err = q.row("select tenant from identities where digest=$1", digest).Scan(&q.tenant); errors.Is(err, pgx.ErrNoRows) {
 		fail(401, "UNAUTHENTICATED")
 	}
@@ -249,6 +250,6 @@ func main() {
 	if listen == "" {
 		listen = "127.0.0.1:8077"
 	}
-	srv := http.Server{Addr: listen, Handler: &service{db, make(chan struct{}, 32)}, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 6 * time.Second, IdleTimeout: 30 * time.Second}
+	srv := http.Server{Addr: listen, Handler: newService(db), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 6 * time.Second, IdleTimeout: 30 * time.Second}
 	log.Fatal(srv.ListenAndServe())
 }

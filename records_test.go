@@ -38,7 +38,7 @@ func TestRecords(t *testing.T) {
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	check(err)
 	defer pool.Close()
-	s := service{pool, make(chan struct{}, 32)}
+	s := newService(pool)
 	a, b, id := uid(), uid(), uid()
 	exec("insert into tenants(id) values($1),($2)", a, b)
 	issue := func(tenant, domain, role string) string {
@@ -119,7 +119,7 @@ func TestRecords(t *testing.T) {
 		}
 	})
 	t.Run("cli and mcp", func(t *testing.T) {
-		ts := httptest.NewServer(&s)
+		ts := httptest.NewServer(s)
 		defer ts.Close()
 		token := issue(b, "bridge", "analyst")
 		t.Setenv("FQ_TOKEN", token)
@@ -287,7 +287,7 @@ func TestRecords(t *testing.T) {
 		call(token, "GET", "actions/test", "", "", 200)
 	})
 	t.Run("browser", func(t *testing.T) {
-		ts := httptest.NewServer(&s)
+		ts := httptest.NewServer(s)
 		defer ts.Close()
 		user := issue(b, "browser", "analyst")
 		mgr := issue(b, "browser", "manager")
@@ -317,7 +317,7 @@ func TestRecords(t *testing.T) {
 		call(mgr, "GET", "jobs/"+c+"/chunks?part=0", "", "", 422)
 	})
 	t.Run("admin", func(t *testing.T) {
-		ts := httptest.NewServer(&s)
+		ts := httptest.NewServer(s)
 		defer ts.Close()
 		admin := client{ts.URL, issue(b, "admin", "admin")}
 		auditor := client{ts.URL, issue(b, "admin", "auditor")}

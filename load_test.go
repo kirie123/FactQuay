@@ -37,7 +37,7 @@ func TestTeamLoad(t *testing.T) {
 	pool, e := pgxpool.NewWithConfig(ctx, cfg)
 	check(e)
 	defer pool.Close()
-	srv := service{pool, make(chan struct{}, 32)}
+	srv := newService(pool)
 	var tokens [60]string
 	var tenants [3]string
 	for i := range tenants {
