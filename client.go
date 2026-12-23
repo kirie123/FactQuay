@@ -18,6 +18,15 @@ import (
 type endpoint struct{ cli, tool, method, path, description string }
 
 var endpoints = []endpoint{
+	{"jobs create", "", "POST", "jobs", ""},
+	{"jobs get", "", "GET", "jobs/{id}", ""},
+	{"jobs cancel", "", "POST", "jobs/{id}/cancel", ""},
+	{"jobs advance", "", "POST", "jobs/{id}/advance", ""},
+	{"jobs upload", "", "POST", "jobs/{id}/chunks", ""},
+	{"jobs download", "", "GET", "jobs/{id}/chunks", ""},
+	{"import preview", "", "POST", "jobs/{id}/preview", ""},
+	{"import apply", "", "POST", "jobs/{id}/apply", ""},
+	{"export", "", "POST", "jobs", ""},
 	{"snapshots open", "", "POST", "snapshots", ""},
 	{"snapshots read", "", "GET", "snapshots/{id}/pages", ""},
 	{"changes pull", "", "GET", "changes", ""},
@@ -81,7 +90,7 @@ func (c client) invoke(ctx context.Context, e endpoint, id, key string, in M) (M
 	}
 	if e.method == "GET" {
 		params := req.URL.Query()
-		for _, key := range []string{"cursor", "subscription"} {
+		for _, key := range []string{"cursor", "subscription", "part"} {
 			if in.str(key) != "" {
 				params.Set(key, in.str(key))
 			}
@@ -225,6 +234,8 @@ func cli(args []string) int {
 					return 2
 				}
 				f[k] = val
+			case "--part":
+				body["part"] = v
 			case "--subscription":
 				body["subscription"] = v
 			case "--cursor":

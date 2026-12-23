@@ -235,6 +235,28 @@ func TestRecords(t *testing.T) {
 		call(user, "POST", "proposals", uid(), `{"kind":"hypothesis.create","values":{"title":"<script>invalid()</script>"},"inference":"human check"}`, 202)
 		testBrowser(t, ts.URL, mgr)
 	})
+	t.Run("jobs", func(t *testing.T) {
+		mgr := issue(b, "files", "manager")
+		post := func(path, data string) M { return call(mgr, "POST", "jobs"+path, uid(), data, 200) }
+		id := post("", `{"kind":"import","collection":"observations"}`).str("job_id")
+		post("/"+id+"/chunks", `{"part":0,"items":[{"source_version_id":"e","excerpt":"title"},{"source_version_id":"e","excerpt":"title"}]}`)
+		if integer(post("/"+id+"/preview", "")["duplicates"]) != 1 {
+			t.Fatal("duplicates")
+		}
+		if integer(post("/"+id+"/apply", "")["added"]) != 1 {
+			t.Fatal("import")
+		}
+		exp := post("", `{"kind":"export","collection":"observations"}`).str("job_id")
+		post("/"+exp+"/advance", "")
+		call(mgr, "GET", "jobs/"+exp, "", "", 200)
+		file := call(mgr, "GET", "jobs/"+exp+"/chunks?part=0", "", "", 200)
+		if len(file["items"].([]any)) != 1 {
+			t.Error("export")
+		}
+		c := post("", `{"kind":"export","collection":"observations"}`).str("job_id")
+		post("/"+c+"/cancel", "")
+		call(mgr, "GET", "jobs/"+c+"/chunks?part=0", "", "", 422)
+	})
 	path := "records/" + id
 	call("bad", "GET", "context", "", "", 401)
 	call(x, "GET", path, "", "", 200)

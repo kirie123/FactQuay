@@ -74,10 +74,24 @@ CREATE TABLE IF NOT EXISTS actions(
  tenant text NOT NULL,domain text NOT NULL,id text NOT NULL,actor text NOT NULL,result jsonb NOT NULL,
  PRIMARY KEY(tenant,domain,actor,id)
 );
+CREATE TABLE IF NOT EXISTS jobs(
+ tenant text NOT NULL, domain text NOT NULL, id text NOT NULL, actor text NOT NULL,
+ kind text NOT NULL, state text NOT NULL, policy bigint NOT NULL, collection text NOT NULL,
+ created timestamptz NOT NULL DEFAULT now(), expires timestamptz NOT NULL DEFAULT now()+interval '24 hours',
+ PRIMARY KEY(tenant,domain,id)
+);
+CREATE TABLE IF NOT EXISTS chunks(
+ tenant text NOT NULL,domain text NOT NULL,job text NOT NULL,part int NOT NULL,
+ payload jsonb NOT NULL,
+ PRIMARY KEY(tenant,domain,job,part),FOREIGN KEY(tenant,domain,job) REFERENCES jobs ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS job_manifest (
+tenant text NOT NULL, domain text NOT NULL, subscription text NOT NULL, id text NOT NULL, revision bigint NOT NULL,
+PRIMARY KEY(tenant,domain,subscription,id), FOREIGN KEY(tenant,domain,subscription) REFERENCES jobs ON DELETE CASCADE);
 DO $$
 DECLARE tab text;
 BEGIN
- FOREACH tab IN ARRAY ARRAY['subscriptions','manifests','actions','watches','extracts','objects','versions','events','receipts','audit'] LOOP
+ FOREACH tab IN ARRAY ARRAY['job_manifest','jobs','chunks','subscriptions','manifests','actions','watches','extracts','objects','versions','events','receipts','audit'] LOOP
  EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',tab);
  EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',tab);
  EXECUTE format('DROP POLICY IF EXISTS scope ON %I',tab);

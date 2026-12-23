@@ -6,3 +6,5 @@ GRANT INSERT ON audit,objects,events,versions,receipts TO fq_runtime;
 GRANT UPDATE ON objects,receipts TO fq_runtime;
 GRANT SELECT,INSERT,UPDATE ON watches,extracts TO fq_runtime;
 GRANT SELECT,INSERT,UPDATE ON subscriptions,manifests,actions TO fq_runtime;
+GRANT SELECT,INSERT,UPDATE ON jobs TO fq_runtime;
+GRANT SELECT,INSERT,DELETE ON chunks,job_manifest TO fq_runtime;
