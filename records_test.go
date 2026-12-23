@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -110,6 +111,45 @@ func TestRecords(t *testing.T) {
 		check(admin.QueryRow(ctx, "select count(*) from objects where tenant=$1 and collection='opportunities'", tenant).Scan(&n))
 		if n != 1 {
 			t.Fatalf("opportunities: %d", n)
+		}
+	})
+	t.Run("cli and mcp", func(t *testing.T) {
+		ts := httptest.NewServer(&s)
+		defer ts.Close()
+		token := issue(b, "bridge", "analyst")
+		t.Setenv("FQ_TOKEN", token)
+		t.Setenv("FQ_URL", ts.URL)
+		if cli([]string{"whoami", "--json"}) != 0 || cli([]string{"records", "find", "candidates", "--limit", "5", "--json"}) != 0 {
+			t.Fatal("cli")
+		}
+		c := client{ts.URL, token}
+		server := c.bridge(ctx)
+		left, right := mcp.NewInMemoryTransports()
+		ss, e := server.Connect(ctx, left, nil)
+		check(e)
+		defer ss.Close()
+		cs, e := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0.0.1"}, nil).Connect(ctx, right, nil)
+		check(e)
+		defer cs.Close()
+		tools, e := cs.ListTools(ctx, nil)
+		check(e)
+		if len(tools.Tools) != 13 {
+			t.Fatal(len(tools.Tools))
+		}
+		for _, tool := range tools.Tools {
+			if strings.Contains(tool.Name, "decision") {
+				t.Fatal("approval exposed")
+			}
+		}
+		res, e := cs.CallTool(ctx, &mcp.CallToolParams{Name: "fq_search", Arguments: M{"body": M{"collection": "candidates"}}})
+		check(e)
+		if res.IsError {
+			t.Fatal(res.Content)
+		}
+		res, e = cs.CallTool(ctx, &mcp.CallToolParams{Name: "fq_propose", Arguments: M{"idempotency_key": "proposal", "body": M{"kind": "hypothesis.create", "values": M{"title": "market"}, "inference": "needs validation"}}})
+		check(e)
+		if res.IsError {
+			t.Fatal(res.Content)
 		}
 	})
 	path := "records/" + id

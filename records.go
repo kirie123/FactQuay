@@ -62,25 +62,8 @@ func (q *request) route(r *http.Request) M {
 		check(q.row("select response from receipts where actor=$1 and id::text=$2", q.actor, p[2]).Scan(&m))
 		return m
 	}
-	if q.op == "POST /v1/records/search" {
-		rows, e := q.tx.Query(q, "select id,revision,owner,state,left(data->>'title',128) from objects where collection=$1 and id>$2 order by id limit 21", in.str("collection"), in.str("cursor"))
-		check(e)
-		defer rows.Close()
-		items := []M{}
-		cursor := ""
-		for rows.Next() {
-			if len(items) == 20 {
-				cursor = items[19].str("id")
-				break
-			}
-			var id, owner, state string
-			var title *string
-			var rev int
-			check(rows.Scan(&id, &rev, &owner, &state, &title))
-			items = append(items, M{"id": id, "owner": owner, "state": state, "title": title, "revision": rev})
-		}
-		check(rows.Err())
-		return M{"items": items, "next_cursor": cursor}
+	if p[1] == "collections" || p[1] == "queues" || q.op == "POST /v1/records/search" || (len(p) == 4 && p[1] == "records" && p[3] == "edges") {
+		return q.query(r, p)
 	}
 	if len(p) > 1 && (p[1] == "observations" || p[1] == "proposals" || p[1] == "claims") {
 		return q.workflow(r, p)

@@ -1,0 +1,131 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+)
+
+var collections = map[string][]string{
+	"candidates":    {"title", "project", "observation", "result"},
+	"opportunities": {"title", "project", "parent", "next_action", "next_action_at"},
+	"observations":  {"excerpt", "source_version_id", "watch_id", "locator", "parent"},
+	"activities":    {"parent", "note"},
+	"proposals":     {"title", "parent", "inference", "counterevidence", "result"},
+	"hypotheses":    {"title", "next_action", "next_action_at"},
+	"suggestions":   {"title", "parent"},
+	"exceptions":    {"title", "next_action"},
+}
+
+func (q *request) query(r *http.Request, p []string) M {
+	in := q.input
+	count := 20
+	cursor := r.URL.Query().Get("cursor")
+	collection := ""
+	cond := "true"
+	args := []any{}
+	bind := func(x any) string { args = append(args, x); return "$" + strconv.Itoa(len(args)) }
+	switch {
+	case q.op == "GET /v1/collections":
+		return M{"collections": collections}
+	case len(p) == 4 && p[1] == "collections" && p[3] == "schema" && r.Method == "GET":
+		fields, ok := collections[p[2]]
+		if !ok {
+			fail(404, "NOT_FOUND")
+		}
+		return M{"collection": p[2], "fields": fields, "schema_version": 1}
+	case len(p) == 4 && p[1] == "records" && p[3] == "edges" && r.Method == "GET":
+		v := q.get(p[2], false)
+		cond = "(data->>'parent'=" + bind(v.ID) + " or id=nullif(" + bind(v.Data.str("parent")) + "::text,''))"
+	case len(p) == 3 && p[1] == "queues" && r.Method == "GET":
+		switch p[2] {
+		case "mine":
+			cond = "owner=" + bind(q.actor) + " and state='open' and collection in ('opportunities','candidates')"
+		case "unassigned":
+			cond = "owner='' and state='open' and collection='candidates'"
+		case "review":
+			q.allow("manager", "engineer")
+			cond = "state='pending_review' and collection='observations'"
+			if q.role == "manager" {
+				cond = "state='pending_review' and (collection='observations' or (collection='proposals' and owner<>" + bind(q.actor) + "))"
+			}
+		case "needs_evidence":
+			cond = "state='needs_evidence' and owner=" + bind(q.actor)
+		case "overdue":
+			cond = "collection='opportunities' and state='open' and (data->>'next_action_at')::timestamptz<now()"
+		case "handover":
+			q.allow("manager")
+			cond = "state='open' and owner<>'' and collection in ('opportunities','candidates') and not exists(select from identities i where i.tenant=objects.tenant and i.domain=objects.domain and i.actor=objects.owner and not revoked and expires>now())"
+		default:
+			fail(404, "NOT_FOUND")
+		}
+	case q.op == "POST /v1/records/search":
+		collection = in.str("collection")
+		_, ok := collections[collection]
+		require(ok)
+		cond = "collection=" + bind(collection)
+		cursor = in.str("cursor")
+		if _, ok := in["limit"]; ok {
+			n, e := strconv.Atoi(toText(in["limit"]))
+			require(e == nil && n > 0 && n <= 100)
+			count = n
+		}
+		if f, ok := in["eq"]; ok {
+			filters := object(f)
+			require(len(filters) <= 8)
+			for k, v := range filters {
+				s, ok := v.(string)
+				require(ok)
+				switch k {
+				case "owner", "id", "state":
+					cond += " and " + k + "=" + bind(s)
+				case "title", "parent", "watch_id":
+					cond += " and data->>'" + k + "'=" + bind(s)
+				case "notice":
+					cond += " and data->'identity'->>'notice'=" + bind(s)
+				default:
+					fail(403, "FORBIDDEN")
+				}
+			}
+		}
+	default:
+		fail(404, "NOT_FOUND")
+	}
+	sql := "select id,collection,revision,owner,state,left(coalesce(data->>'title',data->>'excerpt',data->>'note',''),128) from objects where " + cond + " and id>" + bind(cursor) + " order by id limit " + bind(count+1)
+	rows, e := q.tx.Query(q, sql, args...)
+	check(e)
+	defer rows.Close()
+	items := []M{}
+	next := ""
+	for rows.Next() {
+		if len(items) == count {
+			next = items[count-1].str("id")
+			break
+		}
+		var id, c, owner, state, title string
+		var rev int
+		check(rows.Scan(&id, &c, &rev, &owner, &state, &title))
+		item := M{"id": id, "collection": c, "owner": owner, "state": state, "title": title, "revision": rev}
+		if fields, ok := in["fields"]; ok {
+			list, ok := fields.([]any)
+			require(ok && len(list) <= 32)
+			selected := M{}
+			for _, f := range list {
+				k, ok := f.(string)
+				require(ok)
+				v, ok := item[k]
+				if !ok {
+					fail(403, "FORBIDDEN")
+				}
+				selected[k] = v
+			}
+			item = selected
+			item["id"] = id
+		}
+		items = append(items, item)
+	}
+	check(rows.Err())
+	return M{"consistency": "live", "items": items, "next_cursor": next, "truncated": next != ""}
+}
+func toText(v any) string { x, _ := json.Marshal(v); return strings.Trim(string(x), "\"") }

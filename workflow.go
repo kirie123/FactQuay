@@ -108,7 +108,7 @@ func (q *request) reviewObservation(id string) M {
 	require(in.str("title") != "")
 	var prev string
 	check(q.row("select coalesce((select id from objects where collection='candidates' and data->>'project'=$1),'')", project).Scan(&prev))
-	v := record{Collection: "candidates", Data: M{"project": project, "title": in.str("title")}}
+	v := record{Collection: "candidates", Data: M{"project": project, "identity": M{"notice": key[1], "issuer": key[0], "lot": key[2], "phase": key[3]}, "title": in.str("title")}}
 	update := prev == ""
 	if prev != "" {
 		v = q.get(prev, true)
