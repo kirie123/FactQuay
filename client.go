@@ -73,7 +73,10 @@ func (e endpoint) writes() bool {
 
 var safeID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,128}$")
 
-type client struct{ base, token string }
+type client struct {
+	base, token string
+	transport   http.RoundTripper
+}
 
 func (c client) invoke(ctx context.Context, e endpoint, id, key string, in M) (M, int) {
 	invalid := M{"code": "INVALID_INPUT"}
@@ -107,7 +110,7 @@ func (c client) invoke(ctx context.Context, e endpoint, id, key string, in M) (M
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", key)
-	h := http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	h := http.Client{Transport: c.transport, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := h.Do(req)
 	if err != nil {
 		return M{"code": "UNKNOWN_OUTCOME"}, 503
@@ -120,8 +123,12 @@ func (c client) invoke(ctx context.Context, e endpoint, id, key string, in M) (M
 	return out, resp.StatusCode
 }
 func (c client) bridge(ctx context.Context) *mcp.Server {
-	srv := mcp.NewServer(&mcp.Implementation{Name: "factquay", Version: "0.1.0"}, nil)
+
 	who, _ := c.invoke(ctx, byTool("fq_context"), "", "", nil)
+	return c.tools(who)
+}
+func (c client) tools(who M) *mcp.Server {
+	srv := mcp.NewServer(&mcp.Implementation{Name: "factquay", Version: "0.1.0"}, nil)
 	for _, e := range endpoints {
 		if e.tool == "" || e.tool == "fq_aggregate" && who.str("role") != "manager" {
 			continue
@@ -170,7 +177,7 @@ func cli(args []string) int {
 	if base == "" {
 		base = "http://127.0.0.1:8077"
 	}
-	c := client{base, os.Getenv("FQ_TOKEN")}
+	c := client{base: base, token: os.Getenv("FQ_TOKEN")}
 	if c.token == "" {
 		fmt.Fprintln(os.Stderr, "set FQ_TOKEN")
 		return 3

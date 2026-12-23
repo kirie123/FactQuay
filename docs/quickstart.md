@@ -52,7 +52,7 @@ $env:FQ_TOKEN = $agent
 ./factquay.exe records find candidates --limit 10 --fields id,title,revision --json
 ~~~
 
-在 MCP 客户端将启动命令设为构建出的绝对路径，参数为 mcp，传入 FQ_URL 和仅有分析权限的 FQ_TOKEN。也可用 docker compose exec -T -e FQ_TOKEN app factquay mcp。凭据通过宿主的安全存储注入。只开放 stdio 桥，后台凭据和主管会话不可继承。具体可用命令见 [client.go](../client.go)。
+在 MCP 客户端将启动命令设为构建出的绝对路径，参数为 mcp，传入 FQ_URL 和仅有分析权限的 FQ_TOKEN。也可用 docker compose exec -T -e FQ_TOKEN app factquay mcp。凭据通过宿主的安全存储注入。也可用支持 Bearer 凭据的本机 MCP 客户端连接 http://127.0.0.1:8077/mcp，使用分析员身份。无状态 HTTP 入口只支持 POST，不提供 OAuth 登录和浏览器跨域调用。后台凭据和主管会话不可继承。具体可用命令见 [client.go](../client.go)。
 
 ## 升级和停用
 

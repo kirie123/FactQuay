@@ -8,12 +8,21 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 )
+
+type authTransport string
+
+func (t authTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	req := r.Clone(r.Context())
+	req.Header.Set("Authorization", "Bearer "+string(t))
+	return http.DefaultTransport.RoundTrip(req)
+}
 
 //go:embed grants.sql
 var grants string
@@ -127,7 +136,18 @@ func TestRecords(t *testing.T) {
 		if cli([]string{"whoami", "--json"}) != 0 || cli([]string{"records", "find", "candidates", "--limit", "5", "--json"}) != 0 {
 			t.Fatal("cli")
 		}
-		c := client{ts.URL, token}
+		c := client{base: ts.URL, token: token}
+		t.Run("streamable", func(t *testing.T) {
+			transport := &mcp.StreamableClientTransport{Endpoint: ts.URL + "/mcp", DisableStandaloneSSE: true, HTTPClient: &http.Client{Transport: authTransport(token)}}
+			session, e := mcp.NewClient(&mcp.Implementation{Name: "integration", Version: "0.1"}, nil).Connect(ctx, transport, nil)
+			check(e)
+			defer session.Close()
+			result, e := session.CallTool(ctx, &mcp.CallToolParams{Name: "fq_context", Arguments: M{}})
+			check(e)
+			if result.IsError {
+				t.Fatal("context failed")
+			}
+		})
 		server := c.bridge(ctx)
 		left, right := mcp.NewInMemoryTransports()
 		ss, e := server.Connect(ctx, left, nil)
@@ -334,10 +354,10 @@ func TestRecords(t *testing.T) {
 	t.Run("admin", func(t *testing.T) {
 		ts := httptest.NewServer(s)
 		defer ts.Close()
-		admin := client{ts.URL, issue(b, "admin", "admin")}
-		auditor := client{ts.URL, issue(b, "admin", "auditor")}
+		admin := client{base: ts.URL, token: issue(b, "admin", "admin")}
+		auditor := client{base: ts.URL, token: issue(b, "admin", "auditor")}
 		key := uid()
-		u := client{ts.URL, key}
+		u := client{base: ts.URL, token: key}
 		for _, v := range []struct {
 			c    client
 			e    endpoint
