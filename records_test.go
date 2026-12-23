@@ -227,6 +227,14 @@ func TestRecords(t *testing.T) {
 		call(token, "POST", "actions/test/receipts", uid(), `{"external_id":"task2"}`, 409)
 		call(token, "GET", "actions/test", "", "", 200)
 	})
+	t.Run("browser", func(t *testing.T) {
+		ts := httptest.NewServer(&s)
+		defer ts.Close()
+		user := issue(b, "browser", "analyst")
+		mgr := issue(b, "browser", "manager")
+		call(user, "POST", "proposals", uid(), `{"kind":"hypothesis.create","values":{"title":"<script>invalid()</script>"},"inference":"human check"}`, 202)
+		testBrowser(t, ts.URL, mgr)
+	})
 	path := "records/" + id
 	call("bad", "GET", "context", "", "", 401)
 	call(x, "GET", path, "", "", 200)

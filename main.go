@@ -20,6 +20,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+//go:embed review.html
+var reviewPage string
+
 //go:embed schema.sql
 var schema string
 
@@ -80,6 +83,13 @@ type service struct {
 }
 
 func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == "GET" && r.URL.Path == "/" {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("Cache-Control", "no-store")
+		io.WriteString(w, reviewPage)
+		return
+	}
 	rid := uid()
 	defer func() {
 		if p := recover(); p != nil {

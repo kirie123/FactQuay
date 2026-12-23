@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>FactQuay · 工作台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5f1;color:#202d2c;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}header{display:flex;align-items:center;gap:20px;padding:16px 4vw;background:#142f30;color:white}header strong{font-size:21px;letter-spacing:.3px}small{font-size:13px;color:#60716d}header small{color:#abcbc0}#logout{margin-left:auto}button,input,select{font:inherit;padding:8px 14px;border-radius:7px;border:1px solid #d2dbd6;background:white;color:#244642}button{cursor:pointer}button:hover,button:focus-visible{outline:2px solid #63a993}.primary{background:#116555;color:white;border-color:#116555}main{max-width:1320px;margin:auto;padding:3vw 4vw}#login{max-width:490px;margin:10vh auto;padding:32px}input{min-width:0;width:100%}form{display:grid;gap:14px}article,form,aside{border:1px solid #dee3dc;background:white;border-radius:12px;padding:22px}h1,h2,p{margin:0 0 12px}h2{font-size:19px}nav,.actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px}.grid{display:grid;grid-template-columns:minmax(260px,36%) 1fr;gap:18px}.row{display:block;text-align:left;width:100%;border:0;border-radius:0;border-bottom:1px solid #e8ece9;padding:14px 8px;overflow-wrap:anywhere}.row small{display:block}article,aside{min-width:0}pre{padding:16px;background:#f3f7f5;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.65 monospace}#status{color:#8b3c24;overflow-wrap:anywhere}#detail input{margin-bottom:12px}[hidden]{display:none!important}@media(max-width:760px){.grid{grid-template-columns:1fr}header{flex-wrap:wrap}}
+</style>
+<header><strong>FactQuay</strong><small>事实港　/　工作台</small><span id="identity"></span><button hidden id="logout">退出</button></header>
+<main>
+<p id="status" role="status"></p>
+<form id="login"><h1>进入工作台</h1><label>个人访问令牌<input type="password" autocomplete="off" id="token" required></label><small>令牌仅保留在本页内存中。请使用个人身份，勿粘贴数据库凭据。</small><button class="primary">进入</button></form>
+<section hidden id="work"><nav id="tabs"></nav><div class="grid"><aside><h2 id="heading"></h2><div id="list"></div></aside><article id="detail">选择左侧记录查看详情。</article></div></section>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+let token='',who,queue='unassigned',view=0
+function el(tag,text,cls=''){const node=document.createElement(tag);node.textContent=text;node.className=cls;return node}
+function button(label,fn,cls=''){const b=el('button',label,cls);b.onclick=()=>run(fn);return b}
+async function run(fn){$('status').textContent='';try{await fn()}catch(e){$('status').textContent=e.message}}
+async function api(path,body,key){
+ const res=await fetch('/v1/'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','Idempotency-Key':key||crypto.randomUUID()},body:body?JSON.stringify(body):undefined})
+ if(res.status===401){$('work').hidden=true;$('login').hidden=false;token='';$('detail').replaceChildren();$('list').replaceChildren()}
+ const obj=await res.json();if(!res.ok)throw Error((obj.code||res.status)+' · 请刷新后核对');return obj
+}
+$('logout').onclick=()=>location.reload()
+$('login').onsubmit=e=>{e.preventDefault();run(async()=>{
+ token=$('token').value;$('token').value=''
+ who=await api('context')
+ $('identity').textContent=[who.tenant,who.domain,who.actor,who.role].join(' / ')
+ $('login').hidden=true;$('logout').hidden=false;$('work').hidden=false
+ const nav=$('tabs');nav.replaceChildren()
+ for(const [key,name] of Object.entries({unassigned:'待认领',mine:'我的',review:'待我审',needs_evidence:'待补证',overdue:'逾期',handover:'待接管'})){
+ if(key==='review'&&!['engineer','manager'].includes(who.role)||key==='handover'&&who.role!=='manager')continue
+ nav.append(button(name,()=>load(key,name)))
+ }
+ await load('unassigned','待认领')
+})}
+async function load(key,name){
+ const current=++view;queue=key;$('heading').textContent=name;$('list').replaceChildren();$('detail').textContent='选择左侧记录查看详情。'
+ const data=await api('queues/'+key)
+ if(current!==view)return
+ const list=$('list')
+ if(!data.items.length)list.append(el('small','暂无待处理记录'))
+ for(const item of data.items){
+ const b=button(item.title||item.id,()=>show(item.id),'row')
+ b.append(el('small',item.collection+' · v'+item.revision));list.append(b)
+ }
+ if(data.truncated)list.append(el('small','仅显示前 20 条'))
+}
+async function show(id){
+ const current=++view;const v=(await api('records/'+id)).record
+ if(view!==current)return
+ const d=$('detail')
+ d.replaceChildren(el('h2',v.data.title||v.collection),el('small',v.id+' · v'+v.revision+' · '+v.state),el('pre',JSON.stringify(v.data,null,2)))
+ const actions=el('div','','actions');d.append(actions)
+ const refresh=()=>load(queue,$('heading').textContent)
+ const submit=(path,body)=>async()=>{if(!confirm('确认本次操作？'))return;await api(path,body);await refresh()}
+ if(queue==='unassigned'&&['sales','manager'].includes(who.role))actions.append(button('认领',submit('records/'+id+'/assignments',{revision:v.revision}),'primary'))
+ if(v.collection==='proposals'&&v.state==='pending_review'&&who.role==='manager'){
+ if(v.data.parent){
+ const before=await api('records/'+v.data.parent)
+ const evidence=await api('claims/'+v.data.evidence+'/evidence')
+ if(current!==view)return
+ d.append(el('h2','当前记录与依据'),el('pre',JSON.stringify([before.record,evidence.evidence],null,2)))
+ }
+ const reason=el('input','');reason.placeholder='决定理由';d.append(reason,actions)
+ for(const [value,label] of Object.entries({approved:'批准',needs_evidence:'退回补证',rejected:'拒绝'}))actions.append(button(label,()=>submit('proposals/'+id+'/decisions',{proposal_revision:v.revision,decision:value,reason:reason.value})(),value==='approved'?'primary':''))
+ }
+ if(v.collection==='observations'&&v.state==='pending_review'&&['manager','engineer'].includes(who.role)){
+ const inputs={};for(const [k,label] of Object.entries({issuer:'发布主体 ID',notice:'公告号',lot:'标段',phase:'期次',title:'标题',replaces:'替代的观察 ID（可选）'})){
+ const i=el('input','');i.placeholder=label;inputs[k]=i;d.append(i)}
+ d.append(button('核实并登记',()=>submit('observations/'+id+'/reviews',{revision:v.revision,...Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,i.value]))})(),'primary'))
+ }
+}
+</script></html>
