@@ -1,0 +1,50 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: ${FQ_DB_ADMIN:?Set FQ_DB_ADMIN}
+      POSTGRES_DB: factquay
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "factquay"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  setup:
+    image: postgres:17
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGDATABASE: factquay
+      PGUSER: postgres
+      PGPASSWORD: ${FQ_DB_ADMIN}
+      FQ_DB_APP: ${FQ_DB_APP:?Set FQ_DB_APP}
+    volumes:
+      - ./schema.sql:/setup/schema.sql:ro
+      - ./grants.sql:/setup/grants.sql:ro
+      - ./deploy/roles.sql:/setup/roles.sql:ro
+    command: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-f", "/setup/schema.sql", "-f", "/setup/roles.sql", "-f", "/setup/grants.sql"]
+  app:
+    image: factquay:local
+    build: .
+    read_only: true
+    mem_limit: 1g
+    environment:
+      DATABASE_URL: postgres://fq_runtime:${FQ_DB_APP}@db/factquay?sslmode=disable&pool_max_conns=16
+      FQ_LISTEN: 0.0.0.0:8077
+      GOMEMLIMIT: 768MiB
+    ports:
+      - "127.0.0.1:${FQ_PORT:-8077}:8077"
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+  operator:
+    image: factquay:local
+    profiles: ["operator"]
+    environment:
+      DATABASE_URL: postgres://postgres:${FQ_DB_ADMIN}@db/factquay?sslmode=disable
+volumes:
+  data:

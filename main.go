@@ -230,6 +230,10 @@ func main() {
 	if elevated {
 		log.Fatal("runtime must not bypass RLS")
 	}
-	srv := http.Server{Addr: "127.0.0.1:8077", Handler: &service{db, make(chan struct{}, 32)}, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 6 * time.Second, IdleTimeout: 30 * time.Second}
+	listen := os.Getenv("FQ_LISTEN")
+	if listen == "" {
+		listen = "127.0.0.1:8077"
+	}
+	srv := http.Server{Addr: listen, Handler: &service{db, make(chan struct{}, 32)}, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 6 * time.Second, IdleTimeout: 30 * time.Second}
 	log.Fatal(srv.ListenAndServe())
 }

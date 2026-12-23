@@ -1,0 +1,8 @@
+**
+!*.go
+!go.mod
+!go.sum
+!grants.sql
+!schema.sql
+!review.html
+!*Dockerfile

@@ -1,0 +1,59 @@
+# 本地运行和验收
+
+需要 Docker Compose v2。以下为 PowerShell 示例。第一次使用空目录和独立数据库。Compose 只在本机 8077 端口发布 HTTP，PostgreSQL 不映射主机端口。不要把测试配置直接暴露给公网。
+
+## 启动
+
+在项目根目录执行，首次生成两份独立随机密码。已有 .env 时保留原值，丢失数据库密码后不能靠重新生成来恢复旧卷。
+
+~~~powershell
+if (!(Test-Path .env)) {
+    Set-Content .env -Encoding ascii @("FQ_DB_ADMIN=$([guid]::NewGuid().ToString('N'))","FQ_DB_APP=$([guid]::NewGuid().ToString('N'))")
+}
+docker compose up -d --build
+docker compose ps
+~~~
+
+setup 只做初始化和幂等建表，正常退出后 app 使用 fq_runtime 身份。operator 使用部署账号，禁止把它的数据库凭据交给模型。以下命令创建两个独立身份，默认有效 24 小时。返回的令牌保存在当前进程变量中，勿粘贴到聊天或日志。
+
+~~~powershell
+$reviewer = docker compose run --rm --no-deps -T operator issue demo sales supervisor manager
+$agent = docker compose run --rm --no-deps -T operator issue demo sales researcher analyst
+$env:FQ_TOKEN = $agent
+docker compose exec -T -e FQ_TOKEN app factquay whoami --json
+~~~
+
+已有成员到期使用相同参数将 issue 换成 rotate，旧令牌随即失效。撤销的身份不能轮换恢复。部署身份可另发 admin 管理成员、auditor 查审计、sales 跟进、engineer 核实、collector 采集、extractor 提取、consumer 同步。角色以相同租户、相同授权域为共享边界。不同客户分别创建租户。
+
+## 提交第一条需求假设
+
+~~~powershell
+'{"kind":"hypothesis.create","values":{"title":"Drawing revision checks"},"inference":"Verify time spent on manual comparison"}' |
+    docker compose exec -T -e FQ_TOKEN app factquay proposals create --stdin --idempotency-key demo-h1 --json
+$reviewer
+~~~
+
+打开 [本地审核页](http://127.0.0.1:8077/)，粘贴主管令牌，选择「待我审」。确认变更后批准。仅在私人终端查看令牌，避免录屏和共享。随后在终端核实结果。
+
+~~~powershell
+docker compose exec -T -e FQ_TOKEN app factquay records find hypotheses --json
+~~~
+
+同一提案重复传入相同操作键，返回原受理回执。用 proposals get 加提案 ID 查询当前状态。撤销或换用其他身份后不能借原回执读数据。
+
+## 本机 CLI 和 MCP
+
+也可使用 Go 1.25 或更新版本构建。CLI 默认访问本机，使用 FQ_URL 可切换可信实例。只向受信任的主机发送令牌。
+
+~~~powershell
+go build -o factquay.exe .
+$env:FQ_TOKEN = $agent
+./factquay.exe schema show candidates --json
+./factquay.exe records find candidates --limit 10 --fields id,title,revision --json
+~~~
+
+在 MCP 客户端将启动命令设为构建出的绝对路径，参数为 mcp，传入 FQ_URL 和仅有分析权限的 FQ_TOKEN。也可用 docker compose exec -T -e FQ_TOKEN app factquay mcp。凭据通过宿主的安全存储注入。只开放 stdio 桥，后台凭据和主管会话不可继承。具体可用命令见 [client.go](../client.go)。
+
+## 升级和停用
+
+先在隔离环境保留数据库备份并还原核验。使用相同 Compose 项目名和 .env，执行 docker compose up -d --build。若表结构已不兼容，不要只回退镜像。使用 docker compose stop 停止，docker compose start 恢复，docker compose down 保留命名卷。此配置不自动建立异机备份。
