@@ -57,13 +57,37 @@ func (l *limits) acquire(ctx context.Context, caps map[string]int) func() {
 }
 
 type service struct {
-	db     *pgxpool.Pool
-	slots  chan struct{}
-	limits limits
+	db      *pgxpool.Pool
+	slots   chan struct{}
+	waiting chan struct{}
+	limits  limits
 }
 
 func newService(pool *pgxpool.Pool) *service {
-	return &service{db: pool, slots: make(chan struct{}, 38), limits: limits{active: map[string]int{}}}
+	return &service{db: pool, slots: make(chan struct{}, 38), waiting: make(chan struct{}, 64), limits: limits{active: map[string]int{}}}
+}
+func (s *service) enter(ctx context.Context) bool {
+	select {
+	case s.slots <- struct{}{}:
+		return true
+	default:
+	}
+	select {
+	case s.waiting <- struct{}{}:
+		defer func() { <-s.waiting }()
+	default:
+		return false
+	}
+	timer := time.NewTimer(200 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case s.slots <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return false
+	}
 }
 func workClass(path string) (string, int, int) {
 	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")

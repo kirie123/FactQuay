@@ -114,13 +114,10 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			send(w, f.status, M{"code": f.code, "request_id": rid})
 		}
 	}()
-	select {
-	case s.slots <- struct{}{}:
-		defer func() { <-s.slots }()
-	default:
-		w.Header().Set("Retry-After", "1")
+	if !s.enter(r.Context()) {
 		fail(503, "UNAVAILABLE")
 	}
+	defer func() { <-s.slots }()
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	auth := r.Header.Get("Authorization")
