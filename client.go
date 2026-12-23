@@ -172,7 +172,34 @@ func (c client) tools(who M) *mcp.Server {
 	}
 	return srv
 }
+func usage(w io.Writer) {
+	fmt.Fprintln(w, "factquay [command] [ID] [--stdin] [--idempotency-key KEY] [--json]")
+	fmt.Fprintln(w, "Set FQ_URL and FQ_TOKEN. Supply one JSON object on stdin. * requires an idempotency key.")
+	fmt.Fprintln(w, "records find COLLECTION [--eq FIELD=VALUE] [--limit N] [--fields A,B] [--cursor TOKEN]")
+	fmt.Fprintln(w, "Other options: proposals create --dry-run, changes pull --subscription ID, jobs download ID --part N")
+	fmt.Fprintln(w, "mcp (stdio) | operator only: migrate, init TENANT MODE, issue/rotate TENANT DOMAIN ACTOR ROLE")
+	for _, e := range endpoints {
+		name := e.cli
+		if strings.Contains(e.path, "{id}") {
+			name += " ID"
+		}
+		if e.writes() {
+			name += " *"
+		}
+		fmt.Fprintf(w, "  %-28s %-6s %s\n", name, e.method, e.path)
+	}
+}
+
+func readBody(r io.Reader, body *M, limit int64) bool {
+	raw, err := io.ReadAll(io.LimitReader(r, limit+1))
+	return err == nil && int64(len(raw)) <= limit && json.Unmarshal(raw, body) == nil && *body != nil
+}
+
 func cli(args []string) int {
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+		usage(os.Stdout)
+		return 0
+	}
 	base := os.Getenv("FQ_URL")
 	if base == "" {
 		base = "http://127.0.0.1:8077"
@@ -199,6 +226,9 @@ func cli(args []string) int {
 		body := M{}
 		id, key := "", ""
 		if len(args) > 0 && !strings.HasPrefix(args[0], "--") {
+			if e.tool != "fq_search" && !strings.Contains(e.path, "{id}") {
+				return 2
+			}
 			id = args[0]
 			args = args[1:]
 		}
@@ -212,7 +242,11 @@ func cli(args []string) int {
 			case "--json":
 				continue
 			case "--stdin":
-				if json.NewDecoder(io.LimitReader(os.Stdin, 1<<20)).Decode(&body) != nil || body == nil {
+				limit := int64(256 << 10)
+				if e.path == "ingest-batches" {
+					limit = 1 << 20
+				}
+				if !readBody(os.Stdin, &body, limit) {
 					return 2
 				}
 				continue
@@ -232,7 +266,11 @@ func cli(args []string) int {
 			case "--idempotency-key":
 				key = v
 			case "--limit":
-				body["limit"], _ = strconv.Atoi(v)
+				limit, err := strconv.Atoi(v)
+				if err != nil || limit < 1 {
+					return 2
+				}
+				body["limit"] = limit
 			case "--fields":
 				body["fields"] = strings.Split(v, ",")
 			case "--eq":

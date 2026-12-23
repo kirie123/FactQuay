@@ -2,7 +2,28 @@
 
 2026-12-24。当前以代码、集成测试和本页为准。其他文档描述目标契约。
 
-## 复现条件
+## 最新回归
+
+在 Windows 下运行 PowerShell 7、Go、Docker Desktop、Python 3、Node 和 Chrome。以下脚本自动启动临时 PostgreSQL 17，分配随机回环端口，退出时停止该临时容器。首次执行须能下载镜像和依赖。运行基础测试可省略三个开关。
+
+~~~powershell
+npm install --prefix .local --ignore-scripts playwright
+$env:FQ_BROWSER = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+./tests/verify.ps1 -Browser -Stress -Race
+~~~
+
+| 检查 | 结果 | 边界 |
+| --- | --- | --- |
+| 依赖校验、go vet、Windows 集成及浏览器 | 通过，Go 语句覆盖率 87.1% | 不计 JavaScript、SQL、Python 语句覆盖 |
+| API 成功调用 | 48/48 个不同的方法与路径组合在本轮审计中找到 2xx 记录 | 统计 CLI 映射去重及确认、决定两条人工路径。首页和 MCP 传输单测。不能证明所有输入与权限组合 |
+| 认领争抢 | 100 轮，每轮 50 个同时请求，100 个事件、4,900 个冲突、0 次重试耗尽 | 同一轮竞争一条记录 |
+| Linux Go 1.25 竞态检测 | 连续 3 轮通过，Go 语句覆盖率 87.1% | Docker 共享测试数据库，浏览器在 Windows 侧运行 |
+| 运维命令 | 建库迁移、外部模式初始化、签发、轮换、旧令牌失效及委托禁止延时通过 | 在子进程调用命令入口 |
+| 隔离恢复演练 | 单笔合成样本经 pg_dump、pg_restore、迁移、隔离与清理，保留 1 条主记录、1 条历史和 1 条事件，恢复凭据有效数为 0 | 参见[恢复手册](recovery.md)。未演练多租户选择性回灌 |
+
+回归入口见 [业务测试](../records_test.go)、[请求构造及审计对照](../client_test.go)、[并发测试](../contention_test.go)和[网页操作](../tests/browser.cjs)。临时实例以 FQ_CHECK_ROUTES=1 启用接口对照，勿用于只运行部分子测试的情况。
+
+## 手工复现条件
 
 在单独的可丢弃 PostgreSQL 17 库运行。FQ_TEST_DATABASE 由测试环境提供，指向具有建角色权限的测试账号。测试会建表、配置角色、写入合成租户和记录，禁止对生产库执行。测试通过 SET ROLE fq_runtime 运行请求。没有设置该变量时集成测试会跳过。
 

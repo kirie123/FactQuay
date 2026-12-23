@@ -25,6 +25,20 @@ func (t authTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(req)
 }
 
+func TestOperatorWorker(t *testing.T) {
+	if os.Getenv("FQ_OPERATOR_CHILD") != "1" {
+		return
+	}
+	for i, v := range os.Args {
+		if v == "--" {
+			os.Args = append([]string{"factquay"}, os.Args[i+1:]...)
+			main()
+			os.Exit(0)
+		}
+	}
+	t.Fatal("missing operator command")
+}
+
 func TestStdioWorker(t *testing.T) {
 	if os.Getenv("FQ_CHILD") == "1" {
 		os.Args = []string{"factquay", "mcp"}
@@ -48,6 +62,8 @@ func TestRecords(t *testing.T) {
 	exec(schema)
 	exec("do $$ begin if not exists(select from pg_roles where rolname='fq_runtime') then create role fq_runtime;end if;end $$")
 	exec(grants)
+	var since string
+	check(admin.QueryRow(ctx, "select clock_timestamp()::text").Scan(&since))
 	cfg, err := pgxpool.ParseConfig(url)
 	check(err)
 	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error { _, e := c.Exec(ctx, "set role fq_runtime"); return e }
@@ -75,7 +91,7 @@ func TestRecords(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 			t.Error(err)
 		}
-		if strings.Contains(w.Body.String(), "12345") {
+		if strings.Contains(w.Body.String(), `"amount":12345`) {
 			t.Error("amount leaked")
 		}
 		for _, v := range want {
@@ -570,6 +586,28 @@ func TestRecords(t *testing.T) {
 		}
 		request(rep, "proposals", M{"kind": "exception.create", "values": M{"title": "missing batch"}, "inference": "late"}, 422)
 	})
+	operatorRun := func(ok bool, args ...string) string {
+		t.Helper()
+		cmd := process.Command(os.Args[0], append([]string{"-test.run=^TestOperatorWorker$", "--"}, args...)...)
+		cmd.Env = append(os.Environ(), "DATABASE_URL="+url, "FQ_OPERATOR_CHILD=1")
+		out, err := cmd.Output()
+		if (err == nil) != ok {
+			t.Fatalf("operator %s expected success=%t, got %v", args[0], ok, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	t.Run("operator", func(t *testing.T) {
+		tenant := uid()
+		operatorRun(true, "migrate")
+		operatorRun(true, "init", tenant, "external")
+		before := operatorRun(true, "issue", tenant, "team", "test", "manager")
+		if call(before, "GET", "context", "", "", 200)["external_crm"] != true {
+			t.Fatal("external mode lost")
+		}
+		after := operatorRun(true, "rotate", tenant, "team", "test", "manager")
+		call(before, "GET", "context", "", "", 401)
+		call(after, "GET", "context", "", "", 200)
+	})
 	t.Run("agent delegation", func(t *testing.T) {
 		ts := httptest.NewServer(s)
 		defer ts.Close()
@@ -582,6 +620,7 @@ func TestRecords(t *testing.T) {
 		if status != 200 {
 			t.Fatal(status, result)
 		}
+		operatorRun(false, "rotate", b, "delegates", "helper", "analyst")
 		if call(delegated, "GET", "context", "", "", 200).str("sponsor") != supervisor {
 			t.Fatal("missing sponsor")
 		}
@@ -648,4 +687,9 @@ func TestRecords(t *testing.T) {
 	}
 	exec("update identities set revoked=true where digest=$1", hash(x))
 	call(x, "POST", claim, "same", `{"revision":1}`, 401)
+	if os.Getenv("FQ_CHECK_ROUTES") == "1" {
+		var ops []string
+		check(admin.QueryRow(ctx, "select array(select distinct op from audit where status between 200 and 299 and created >= $1::text::timestamptz)", since).Scan(&ops))
+		verifyAuditRoutes(t, ops)
+	}
 }

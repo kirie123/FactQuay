@@ -268,7 +268,7 @@ func main() {
 			}
 			token := uid()
 			if os.Args[1] == "rotate" {
-				tag, e := db.Exec(ctx, "update identities set digest=$1,expires=now()+interval '24 hours' where tenant=$2 and domain=$3 and actor=$4 and kind=$5 and not revoked", hash(token), t, d, a, k)
+				tag, e := db.Exec(ctx, "update identities set digest=$1,expires=now()+interval '24 hours' where tenant=$2 and domain=$3 and actor=$4 and kind=$5 and not revoked and sponsor is null", hash(token), t, d, a, k)
 				check(e)
 				if tag.RowsAffected() != 1 {
 					log.Fatal("no active member")

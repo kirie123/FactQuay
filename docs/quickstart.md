@@ -23,7 +23,9 @@ $env:FQ_TOKEN = $agent
 docker compose exec -T -e FQ_TOKEN app factquay whoami --json
 ~~~
 
-已有成员到期使用相同参数将 issue 换成 rotate，旧令牌随即失效。撤销的身份不能轮换恢复。部署身份可另发 admin 管理成员、auditor 查审计、sales 跟进、engineer 核实、collector 采集、extractor 提取、consumer 同步。角色以相同租户、相同授权域为共享边界。不同客户分别创建租户。
+首次 issue 会自动建团队租户。其他模式应在发放任何身份之前执行 `docker compose run --rm --no-deps -T operator init demo personal` 或将 personal 改为 external。个人模式允许本人批准普通需求假设。external 表示外部 CRM 拥有正式商机，FactQuay 只登记建议。选择模式不会自动连接外部系统。
+
+已有成员到期使用相同参数将 issue 换成 rotate，旧令牌随即失效。撤销的身份不能轮换恢复。委托身份也不能用 rotate 延长时效。admin 可通过 admin add 提交 actor、role、digest（强随机令牌的 SHA-256 十六进制摘要）和 ttl_minutes（1 至 1440）。委托 analyst 还需有效的销售或主管 sponsor 和非空 purpose，有效期最多 60 分钟。purpose 用于记录用途，不能代替字段授权。部署身份可另发 admin 管理成员、auditor 查审计、sales 跟进、engineer 核实、collector 采集、extractor 提取、consumer 同步。角色以相同租户、相同授权域为共享边界。不同客户分别创建租户。
 
 ## 提交第一条需求假设
 
@@ -48,6 +50,7 @@ docker compose exec -T -e FQ_TOKEN app factquay records find hypotheses --json
 ~~~powershell
 go build -o factquay.exe .
 $env:FQ_TOKEN = $agent
+./factquay.exe --help
 ./factquay.exe schema show candidates --json
 ./factquay.exe records find candidates --limit 10 --fields id,title,revision --json
 ~~~
