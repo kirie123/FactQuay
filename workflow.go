@@ -30,15 +30,20 @@ func (q *request) workflow(r *http.Request, p []string) M {
 		kind := in.str("kind")
 		values := object(in["values"])
 		require(values.str("title") != "")
+		salesKind := kind == "company.create" || kind == "contact.create" || kind == "opportunity.advance" || kind == "payment.record"
 		for k := range values {
 			switch k {
 			case "title", "owner_id", "next_action", "next_action_at", "reason":
+			case "stage", "amount", "currency", "payment_ref", "paid_on", "contact_detail", "registration", "jurisdiction", "from", "until":
+				require(salesKind)
 			default:
 				fail(422, "INVALID_INPUT")
 			}
 		}
 		data := M{"kind": kind, "title": values.str("title"), "values": values, "inference": in.str("inference"), "counterevidence": in.str("counterevidence")}
 		switch kind {
+		case "company.create", "contact.create", "opportunity.advance", "payment.record":
+			q.salesProposal(kind, values, data)
 		case "candidate.convert", "candidate.reject", "candidate.suggest":
 			target := object(in["target"])
 			v := q.get(target.str("id"), false)
@@ -80,7 +85,7 @@ func (q *request) workflow(r *http.Request, p []string) M {
 	if len(p) == 3 && r.Method == "GET" && p[1] == "proposals" {
 		v := q.get(p[2], false)
 		require(v.Collection == "proposals")
-		return M{"proposal": v}
+		return M{"proposal": q.visible(v)}
 	}
 	if len(p) == 4 && r.Method == "GET" && p[1] == "claims" && p[3] == "evidence" {
 		v := q.get(p[2], false)
@@ -211,44 +216,48 @@ func (q *request) decide(id string) M {
 		}
 		values := object(prop.Data["values"])
 		kind := prop.Data.str("kind")
-		target := record{Owner: prop.Owner, Data: values}
-		switch kind {
-		case "hypothesis.create":
-			target.Collection = "hypotheses"
-		case "exception.create":
-			target.Collection = "exceptions"
-		default:
-			if source.Data.str("observation") != prop.Data.str("evidence") {
-				fail(409, "STALE_EVIDENCE")
-			}
-			equalRevision(prop.Data["baseline"], source.Revision)
-			require(source.State == "open")
-			target.Data["parent"] = source.ID
-			target.Data["project"] = source.Data.str("project")
+		if kind == "company.create" || kind == "contact.create" || kind == "opportunity.advance" || kind == "payment.record" {
+			q.applySales(kind, values, &source, &prop)
+		} else {
+			target := record{Owner: prop.Owner, Data: values}
 			switch kind {
-			case "candidate.convert":
-				target.Collection = "opportunities"
-				target.Owner = values.str("owner_id")
-				var ok bool
-				check(q.row("select exists(select from identities where tenant=$1 and domain=$2 and actor=$3 and not revoked and expires>now() and kind in ('sales','manager'))", q.tenant, q.domain, target.Owner).Scan(&ok))
-				require(ok)
-				source.State = "converted"
-			case "candidate.suggest":
-				target.Collection = "suggestions"
-				source.State = "suggested"
-			case "candidate.reject":
-				source.State = "rejected"
+			case "hypothesis.create":
+				target.Collection = "hypotheses"
+			case "exception.create":
+				target.Collection = "exceptions"
 			default:
-				fail(422, "INVALID_INPUT")
+				if source.Data.str("observation") != prop.Data.str("evidence") {
+					fail(409, "STALE_EVIDENCE")
+				}
+				equalRevision(prop.Data["baseline"], source.Revision)
+				require(source.State == "open")
+				target.Data["parent"] = source.ID
+				target.Data["project"] = source.Data.str("project")
+				switch kind {
+				case "candidate.convert":
+					target.Collection = "opportunities"
+					target.Owner = values.str("owner_id")
+					var ok bool
+					check(q.row("select exists(select from identities where tenant=$1 and domain=$2 and actor=$3 and not revoked and expires>now() and kind in ('sales','manager'))", q.tenant, q.domain, target.Owner).Scan(&ok))
+					require(ok)
+					source.State = "converted"
+				case "candidate.suggest":
+					target.Collection = "suggestions"
+					source.State = "suggested"
+				case "candidate.reject":
+					source.State = "rejected"
+				default:
+					fail(422, "INVALID_INPUT")
+				}
 			}
-		}
-		if target.Collection != "" {
-			target = q.save(target, target.Collection+".created")
-			prop.Data["result"] = target.ID
-		}
-		if source.ID != "" {
-			source.Data["result"] = target.ID
-			q.save(source, "candidate.decided")
+			if target.Collection != "" {
+				target = q.save(target, target.Collection+".created")
+				prop.Data["result"] = target.ID
+			}
+			if source.ID != "" {
+				source.Data["result"] = target.ID
+				q.save(source, "candidate.decided")
+			}
 		}
 	}
 	prop.State = decision

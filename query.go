@@ -8,6 +8,9 @@ import (
 )
 
 var collections = map[string][]string{
+	"companies":     {"title", "jurisdiction", "registration"},
+	"contacts":      {"title", "parent", "from", "until"},
+	"payments":      {"title", "parent", "paid_on"},
 	"candidates":    {"title", "project", "observation", "result"},
 	"opportunities": {"title", "project", "parent", "next_action", "next_action_at"},
 	"observations":  {"excerpt", "source_version_id", "watch_id", "locator", "parent"},

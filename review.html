@@ -62,7 +62,7 @@ async function show(id){
  if(v.collection==='proposals'&&v.state==='pending_review'&&who.role==='manager'){
  if(v.data.parent){
  const before=await api('records/'+v.data.parent)
- const evidence=await api('claims/'+v.data.evidence+'/evidence')
+ const evidence=v.data.evidence?await api('claims/'+v.data.evidence+'/evidence'):{}
  if(current!==view)return
  d.append(el('h2','当前记录与依据'),el('pre',JSON.stringify([before.record,evidence.evidence],null,2)))
  }

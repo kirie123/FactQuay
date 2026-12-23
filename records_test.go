@@ -412,6 +412,60 @@ func TestRecords(t *testing.T) {
 		exec("update tenants set policy=policy+1 where id=$1", b)
 		find(manager, 20, cursor, 410)
 	})
+	t.Run("sales lifecycle", func(t *testing.T) {
+		rep := issue(b, "sales", "sales")
+		mgr := issue(b, "sales", "manager")
+		submit := func(actor, path string, body M, status int) M {
+			raw, e := json.Marshal(body)
+			check(e)
+			return call(actor, "POST", path, uid(), string(raw), status)
+		}
+		approve := func(kind, id string, rev int, v M) string {
+			body := M{"kind": kind, "values": v}
+			if id != "" {
+				body["target"] = M{"id": id, "revision": rev}
+			}
+			prop := submit(rep, "proposals", body, 202).str("proposal_id")
+			for _, endpoint := range []string{"records/", "proposals/"} {
+				output, _ := json.Marshal(call(rep, "GET", endpoint+prop, "", "", 200))
+				if strings.Contains(string(output), "private-address") || strings.Contains(string(output), "120.50") {
+					t.Fatal("leak in " + endpoint)
+				}
+			}
+			decision := M{"decision": "approved", "proposal_revision": 1}
+			path := "proposals/" + prop
+			decision["confirmation"] = submit(mgr, path+"/confirmations", decision, 200).str("confirmation")
+			return submit(mgr, path+"/decisions", decision, 200).str("result")
+		}
+		company := approve("company.create", "", 0, M{"title": "Test", "registration": "r1", "jurisdiction": "CN"})
+		contact := approve("contact.create", company, 1, M{"title": "Buyer", "contact_detail": "private-address"})
+		body, _ := json.Marshal(call(rep, "GET", "records/"+contact, "", "", 200))
+		if strings.Contains(string(body), "private-address") {
+			t.Error("contact leaked")
+		}
+		opportunity := uid()
+		exec("insert into objects(tenant,domain,id,collection,data) values($1,'sales',$2,'opportunities','{}')", b, opportunity)
+		approve("opportunity.advance", opportunity, 1, M{"title": "Contract", "stage": "won", "amount": "120.50", "currency": "CNY", "reason": "signed"})
+		payment := approve("payment.record", opportunity, 2, M{"title": "receipt", "payment_ref": "P-1", "amount": "120.50", "currency": "CNY", "paid_on": "2026-03-01"})
+		body, _ = json.Marshal(call(rep, "GET", "records/"+payment, "", "", 200))
+		if strings.Contains(string(body), "120.50") {
+			t.Error("amount leaked")
+		}
+		body, _ = json.Marshal(call(mgr, "GET", "records/"+payment, "", "", 200))
+		if !strings.Contains(string(body), "120.50") {
+			t.Error("amount missing")
+		}
+		submit(rep, "jobs", M{"collection": "payments", "kind": "export"}, 403)
+		consumer := issue(b, "sales", "consumer")
+		for _, name := range []string{"proposals", "payments", "contacts"} {
+			snapshot := submit(consumer, "snapshots", M{"collection": name}, 200).str("snapshot_id")
+			payload, _ := json.Marshal(call(consumer, "GET", "snapshots/"+snapshot+"/pages", "", "", 200))
+			if strings.Contains(string(payload), "private-address") || strings.Contains(string(payload), "120.50") {
+				t.Error("leak in " + name)
+			}
+		}
+
+	})
 	path := "records/" + id
 	call("bad", "GET", "context", "", "", 401)
 	call(x, "GET", path, "", "", 200)

@@ -74,7 +74,7 @@ func (q *request) syncAPI(r *http.Request, p []string) M {
 			}
 			var v record
 			check(rows.Scan(&v))
-			delete(v.Data, "amount")
+			v = q.visible(v)
 			list = append(list, v)
 		}
 		check(rows.Err())

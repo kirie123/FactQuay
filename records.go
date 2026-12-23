@@ -120,7 +120,7 @@ func (q *request) route(r *http.Request) M {
 			if q.role != "manager" {
 				delete(v.Data, "amount")
 			}
-			return M{"record": v}
+			return M{"record": q.visible(v)}
 		}
 		if len(p) == 4 && r.Method == "POST" && p[3] == "activities" {
 			q.allow("manager", "sales", "engineer")
@@ -160,7 +160,7 @@ func (q *request) route(r *http.Request) M {
 		if q.role != "manager" {
 			delete(v.Data, "amount")
 		}
-		return M{"record": v}
+		return M{"record": q.visible(v)}
 	}
 	fail(404, "NOT_FOUND")
 	return nil
