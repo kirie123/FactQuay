@@ -156,6 +156,60 @@ func TestRecords(t *testing.T) {
 		if res.IsError {
 			t.Fatal(res.Content)
 		}
+		called := map[string]bool{"fq_search": true, "fq_propose": true}
+		invoke := func(name string, args M) M {
+			res, e := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+			if e != nil {
+				t.Fatal(name, e)
+			}
+			if res.IsError {
+				t.Fatalf("%s: %s", name, res.Content[0].(*mcp.TextContent).Text)
+			}
+			var out M
+			check(json.Unmarshal([]byte(res.Content[0].(*mcp.TextContent).Text), &out))
+			called[name] = true
+			return out
+		}
+		mgr := issue(b, "bridge", "manager")
+		call(mgr, "POST", "watches", "watch", `{"watch_id":"W","collector":"bot"}`, 200)
+		for _, name := range []string{"fq_health", "fq_digest", "fq_watch"} {
+			invoke(name, M{"id": "W"})
+		}
+		invoke("fq_context", M{})
+		invoke("fq_collections", M{})
+		invoke("fq_describe", M{"id": "candidates"})
+		invoke("fq_queue", M{"id": "mine"})
+		obs := invoke("fq_observe", M{"idempotency_key": "e1", "body": M{"source_version_id": "e1", "excerpt": "project"}})
+		invoke("fq_receipt", M{"id": obs.str("receipt_id")})
+		var oid, pid string
+		check(admin.QueryRow(ctx, "select id from objects where tenant=$1 and domain='bridge' and collection='observations'", b).Scan(&oid))
+		check(admin.QueryRow(ctx, "select id from objects where tenant=$1 and domain='bridge' and collection='proposals'", b).Scan(&pid))
+		invoke("fq_get", M{"id": oid})
+		invoke("fq_related", M{"id": oid})
+		invoke("fq_evidence", M{"id": oid})
+		invoke("fq_proposal", M{"id": pid})
+		body := M{"kind": "hypothesis.create", "values": M{"title": "market"}, "inference": "needs validation"}
+		invoke("fq_preview", M{"body": body})
+		replay, status := c.invoke(ctx, byTool("fq_propose"), "", "proposal", body)
+		if status != 202 || replay.str("proposal_id") != pid {
+			t.Fatalf("cross adapter retry: %v", replay)
+		}
+		for _, tool := range tools.Tools {
+			if !called[tool.Name] {
+				t.Errorf("unexercised: %s", tool.Name)
+			}
+		}
+		for _, args := range []string{"collections list", "schema show candidates", "records get " + oid, "records related " + oid, "records find observations --fields id,title --eq state=pending_review --limit 3", "queues list mine", "claims evidence " + oid, "watches get W", "watches digest W", "watches health W", "proposals get " + pid, "receipts get " + obs.str("receipt_id")} {
+			if cli(strings.Fields(args)) != 0 {
+				t.Errorf("cli %s", args)
+			}
+		}
+		if cli([]string{"records", "find", "candidates", "--limit", "1000"}) != 2 {
+			t.Error("CLI invalid limit")
+		}
+		if cli([]string{"records", "get", "unknown"}) != 4 {
+			t.Error("CLI not found")
+		}
 	})
 	t.Run("lease fencing and extraction", func(t *testing.T) {
 		mgr, worker, extractor, agent := issue(b, "jobs", "manager"), issue(b, "jobs", "collector"), issue(b, "jobs", "extractor"), issue(b, "jobs", "analyst")
@@ -287,6 +341,41 @@ func TestRecords(t *testing.T) {
 				t.Error(status, result)
 			}
 		}
+	})
+	t.Run("pagination and scoped actions", func(t *testing.T) {
+		manager := issue(b, "pages", "manager")
+		sales := issue(b, "pages", "sales")
+		exec("insert into objects(tenant,domain,id,collection,data) select $1,'pages',i::text,'candidates','{}'::jsonb from generate_series(1,24)i", b)
+		find := func(tok string, limit int, cursor string, n int) M {
+			raw, e := json.Marshal(M{"collection": "candidates", "limit": limit, "cursor": cursor})
+			check(e)
+			return call(tok, "POST", "records/search", "", string(raw), n)
+		}
+		first := find(manager, 20, "", 200)
+		cursor := first.str("next_cursor")
+		if cursor == "" || len(first["items"].([]any)) != 20 {
+			t.Fatal("first page")
+		}
+		if len(find(manager, 20, cursor, 200)["items"].([]any)) != 4 {
+			t.Fatal("page two")
+		}
+		find(sales, 20, cursor, 410)
+		find(manager, 10, cursor, 410)
+		call(sales, "POST", "records/search", "", `{"collection":"opportunities","fields":["amount"]}`, 403)
+		call(sales, "POST", "records/search", "", `{"collection":"opportunities","eq":{"amount":"12"}}`, 403)
+		agg := `{"collection":"candidates","group_by":"state"}`
+		call(manager, "POST", "records/aggregate", "", agg, 200)
+		call(sales, "POST", "records/aggregate", "", agg, 403)
+		call(manager, "POST", "records/aggregate", "", `{"collection":"candidates","group_by":"amount"}`, 403)
+		actorID := call(sales, "GET", "context", "", "", 200).str("actor")
+		call(manager, "POST", "records/1/transfers", uid(), `{"owner":"`+actorID+`","revision":1}`, 200)
+		for _, queue := range []string{"unassigned", "mine", "review", "handover", "overdue", "needs_evidence"} {
+			call(manager, "GET", "queues/"+queue, "", "", 200)
+		}
+		call(sales, "GET", "queues/handover", "", "", 403)
+		call(sales, "POST", "records/search", "", strings.Repeat("a", 262145), 413)
+		exec("update tenants set policy=policy+1 where id=$1", b)
+		find(manager, 20, cursor, 410)
 	})
 	path := "records/" + id
 	call("bad", "GET", "context", "", "", 401)

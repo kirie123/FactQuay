@@ -1,4 +1,5 @@
 GRANT SELECT,INSERT,DELETE ON approvals TO fq_runtime;
+GRANT SELECT,INSERT ON cursors TO fq_runtime;
 GRANT USAGE ON SCHEMA public TO fq_runtime;
 GRANT SELECT ON identities,tenants,objects,events,receipts,versions TO fq_runtime;
 GRANT SELECT,INSERT,UPDATE ON stream_heads TO fq_runtime;

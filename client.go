@@ -49,6 +49,7 @@ var endpoints = []endpoint{
 	{"whoami", "fq_context", "GET", "context", "Show current tenant and effective role"},
 	{"collections list", "fq_collections", "GET", "collections", "List supported collections"},
 	{"schema show", "fq_describe", "GET", "collections/{id}/schema", "Show collection fields"},
+	{"records aggregate", "fq_aggregate", "POST", "records/aggregate", "Grouped counts by state for managers, minimum group size 3"},
 	{"records find", "fq_search", "POST", "records/search", "Search body: collection, eq, fields, limit and cursor"},
 	{"records get", "fq_get", "GET", "records/{id}", "Get current record by id"},
 	{"records related", "fq_related", "GET", "records/{id}/edges", "List related records"},
@@ -67,7 +68,7 @@ var endpoints = []endpoint{
 }
 
 func (e endpoint) writes() bool {
-	return e.method != "GET" && e.tool != "fq_search" && e.tool != "fq_preview"
+	return e.method != "GET" && e.tool != "fq_aggregate" && e.tool != "fq_search" && e.tool != "fq_preview"
 }
 
 var safeID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,128}$")
@@ -122,7 +123,7 @@ func (c client) bridge(ctx context.Context) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "factquay", Version: "0.1.0"}, nil)
 	who, _ := c.invoke(ctx, byTool("fq_context"), "", "", nil)
 	for _, e := range endpoints {
-		if e.tool == "" {
+		if e.tool == "" || e.tool == "fq_aggregate" && who.str("role") != "manager" {
 			continue
 		}
 		if e.writes() && who.str("role") != "analyst" {

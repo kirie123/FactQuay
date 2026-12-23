@@ -92,6 +92,34 @@ func (q *request) query(r *http.Request, p []string) M {
 	default:
 		fail(404, "NOT_FOUND")
 	}
+	if requested, ok := in["fields"]; ok {
+		fields, ok := requested.([]any)
+		require(ok && len(fields) > 0 && len(fields) <= 32)
+		for _, field := range fields {
+			switch field {
+			case "id", "collection", "owner", "state", "title", "revision":
+			default:
+				fail(403, "FORBIDDEN")
+			}
+		}
+	}
+	var signature M = M{}
+	for k, v := range in {
+		if k != "cursor" {
+			signature[k] = v
+		}
+	}
+	serialized, e := json.Marshal(signature)
+	check(e)
+	digest := hash(q.op + string(serialized))
+	if cursor != "" {
+		var from string
+		e := q.row("select after_id from cursors where actor=$1 and id=$2 and query_hash=$3 and expires>clock_timestamp() and policy=(select policy from tenants where id=$4)", q.actor, cursor, digest, q.tenant).Scan(&from)
+		if e != nil {
+			fail(410, "CURSOR_EXPIRED")
+		}
+		cursor = from
+	}
 	sql := "select id,collection,revision,owner,state,left(coalesce(data->>'title',data->>'excerpt',data->>'note',''),128) from objects where " + cond + " and id>" + bind(cursor) + " order by id limit " + bind(count+1)
 	rows, e := q.tx.Query(q, sql, args...)
 	check(e)
@@ -126,6 +154,12 @@ func (q *request) query(r *http.Request, p []string) M {
 		items = append(items, item)
 	}
 	check(rows.Err())
+	rows.Close()
+	if next != "" {
+		key := uid()
+		q.exec("insert into cursors select $1,$2,$3,$4,$5,$6,policy,now()+interval '15 minutes' from tenants where id=$1", q.tenant, q.domain, q.actor, key, digest, next)
+		next = key
+	}
 	return M{"consistency": "live", "items": items, "next_cursor": next, "truncated": next != ""}
 }
 func toText(v any) string { x, _ := json.Marshal(v); return strings.Trim(string(x), "\"") }

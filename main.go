@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgconn"
 	"io"
 	"log"
 	"net/http"
@@ -42,6 +43,15 @@ func check(err error) {
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			fail(404, "NOT_FOUND")
+		}
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) {
+			switch pg.Code {
+			case "23505":
+				fail(409, "CONFLICT")
+			case "22001", "22003", "22007", "22008", "22P02", "22P05", "23514":
+				fail(422, "INVALID_INPUT")
+			}
 		}
 		panic(err)
 	}
@@ -150,7 +160,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	check(err)
 	q.exec("select set_config('fq.tenant',$1,true),set_config('fq.domain',$2,true)", q.tenant, q.domain)
-	write := r.Method != "GET" && q.op != "POST /v1/records/search" && q.op != "POST /v1/proposals/preview" && !strings.HasSuffix(r.URL.Path, "/confirmations") && !strings.HasSuffix(r.URL.Path, "/confirmations/")
+	write := r.Method != "GET" && q.op != "POST /v1/records/aggregate" && q.op != "POST /v1/records/search" && q.op != "POST /v1/proposals/preview" && !strings.HasSuffix(r.URL.Path, "/confirmations") && !strings.HasSuffix(r.URL.Path, "/confirmations/")
 	var out M
 	var receipt string
 	if write {
@@ -178,6 +188,11 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	q.exec("insert into audit(tenant,domain,actor,op,request_id,status) values($1,$2,$3,$4,$5,$6)", q.tenant, q.domain, q.actor, q.op, rid, q.status)
 	q.flush()
+	encoded, e := json.Marshal(out)
+	check(e)
+	if len(encoded) > 512<<10 {
+		fail(413, "PAYLOAD_TOO_LARGE")
+	}
 	check(tx.Commit(ctx))
 	send(w, q.status, out)
 }

@@ -73,6 +73,27 @@ func (q *request) route(r *http.Request) M {
 	if q.op == "GET /v1/context" {
 		return M{"tenant": q.tenant, "domain": q.domain, "actor": q.actor, "role": q.role}
 	}
+	if q.op == "POST /v1/records/aggregate" {
+		q.allow("manager")
+		c := in.str("collection")
+		_, ok := collections[c]
+		require(ok)
+		if in.str("group_by") != "state" {
+			fail(403, "FORBIDDEN")
+		}
+		rows, e := q.tx.Query(q, "select state,count(*) from objects where collection=$1 group by state having count(*)>=3 order by state", c)
+		check(e)
+		defer rows.Close()
+		counts := M{}
+		for rows.Next() {
+			var state string
+			var n int
+			check(rows.Scan(&state, &n))
+			counts[state] = n
+		}
+		check(rows.Err())
+		return M{"counts": counts, "minimum_group_size": 3}
+	}
 	switch p[1] {
 	case "jobs":
 		return q.jobs(r, p)
