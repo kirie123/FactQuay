@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5"
 	"net/http"
 	"time"
 )
@@ -46,6 +48,15 @@ func (q *request) workflow(r *http.Request, p []string) M {
 			data["baseline"] = v.Revision
 			data["evidence"] = v.Data.str("observation")
 			require(data["evidence"] != "")
+			if supplied, ok := in["evidence"]; ok {
+				refs, ok := supplied.([]any)
+				require(ok && len(refs) == 1)
+				ref := object(refs[0])
+				obs := q.get(v.Data.str("observation"), false)
+				if ref.str("observation_id") != obs.ID || ref.str("source_version_id") != obs.Data.str("source_version_id") {
+					fail(409, "STALE_EVIDENCE")
+				}
+			}
 			if kind == "candidate.convert" {
 				_, e := time.Parse(time.RFC3339, values.str("next_action_at"))
 				require(e == nil && values.str("owner_id") != "" && values.str("next_action") != "")
@@ -100,6 +111,21 @@ func (q *request) workflow(r *http.Request, p []string) M {
 }
 
 // Identity components are encoded as a tuple rather than concatenated with a delimiter.
+func (q *request) ensureCurrent(observation string) {
+	var watch, external string
+	var revision int
+	err := q.row("select watch_id,external_id,version from extracts where observation=$1", observation).Scan(&watch, &external, &revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return
+	}
+	check(err)
+	q.exec("select id from watches where id=$1 for share", watch)
+	var newest int
+	check(q.row("select max(version) from extracts where watch_id=$1 and external_id=$2", watch, external).Scan(&newest))
+	if newest != revision {
+		fail(409, "STALE_EVIDENCE")
+	}
+}
 func (q *request) reviewObservation(id string) M {
 	q.allow("manager", "engineer")
 	in := q.input
@@ -112,6 +138,7 @@ func (q *request) reviewObservation(id string) M {
 	raw, e := json.Marshal(key)
 	check(e)
 	project := string(raw)
+	q.ensureCurrent(id)
 	q.exec("select pg_advisory_xact_lock(hashtextextended($1,0))", q.tenant+q.domain+project)
 	obs := q.get(id, true)
 	require(obs.Collection == "observations" && obs.State == "pending_review")
@@ -132,6 +159,11 @@ func (q *request) reviewObservation(id string) M {
 		v.Data["observation"] = obs.ID
 		v.Data["title"] = in.str("title")
 		v = q.save(v, "candidate.evidence")
+		if id := v.Data.str("result"); id != "" {
+			target := q.get(id, true)
+			target.Data["needs_review"] = true
+			q.save(target, "evidence.changed")
+		}
 	}
 	obs.Data["parent"] = v.ID
 	obs.State = "verified"
@@ -144,6 +176,9 @@ func (q *request) decide(id string) M {
 	in := q.input
 	pre := q.get(id, false)
 	require(pre.Collection == "proposals")
+	if in.str("decision") == "approved" && pre.Data.str("evidence") != "" {
+		q.ensureCurrent(pre.Data.str("evidence"))
+	}
 	var source record
 	if parent := pre.Data.str("parent"); parent != "" {
 		source = q.get(parent, true)

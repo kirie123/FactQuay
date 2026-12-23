@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS extracts(
  PRIMARY KEY(tenant,domain,id), UNIQUE(tenant,domain,watch_id,external_id,version),
  FOREIGN KEY(tenant,domain,watch_id) REFERENCES watches
 );
+CREATE INDEX IF NOT EXISTS extract_reference ON extracts(tenant,domain,observation) WHERE observation IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ready_work ON extracts(tenant,domain,watch_id,state,created);
 CREATE TABLE IF NOT EXISTS subscriptions(
  tenant text NOT NULL,domain text NOT NULL,id text NOT NULL,

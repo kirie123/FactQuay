@@ -246,10 +246,25 @@ func TestRecords(t *testing.T) {
 		id := task.str("extraction_id")
 		post(extractor, "extractions/"+id+"/renew", task, 200)
 		task["status"] = "done"
-		post(extractor, "extractions/"+id+"/results", task, 200)
+		result = post(extractor, "extractions/"+id+"/results", task, 200)
 		post(extractor, "extractions/"+id+"/results", task, 409)
 		if post(extractor, "extractions/claim", watch, 200).str("status") != "empty" {
 			t.Fatal("queue not empty")
+		}
+		o := result.str("observation_id")
+		review := post(mgr, "observations/"+o+"/reviews", M{"issuer": "I", "lot": "A", "phase": "1", "notice": "P17", "revision": 1, "title": "drawing"}, 200)
+		proposal := post(agent, "proposals", M{"kind": "candidate.reject", "target": M{"id": review.str("candidate_id"), "revision": 1}, "values": M{"title": "bad fit", "reason": "none"}}, 202)
+		next["from"] = "p2"
+		next["next"] = "p3"
+		next["checkpoint_version"] = 2
+		next["items"] = []M{{"external_id": "P17", "excerpt": "correction", "version": 2}}
+		post(worker, "ingest-batches", next, 200)
+		path := "proposals/" + proposal.str("proposal_id")
+		decision := M{"decision": "approved", "proposal_revision": 1}
+		challenge := post(mgr, path+"/confirmations", decision, 200)
+		decision["confirmation"] = challenge.str("confirmation")
+		if post(mgr, path+"/decisions", decision, 409).str("code") != "STALE_EVIDENCE" {
+			t.Error("old proposal approved before extraction")
 		}
 		for _, suffix := range []string{"", "/health", "/digest"} {
 			call(agent, "GET", "watches/W1"+suffix, "", "", 200)

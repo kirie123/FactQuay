@@ -146,6 +146,7 @@ func (q *request) extract(r *http.Request, p []string) M {
 	}
 	obs := ""
 	if state == "done" {
+		q.exec("select id from watches where id=$1 for share", w)
 		var stale bool
 		check(q.row("select exists(select from extracts where watch_id=$1 and external_id=$2 and version>$3)", w, external, version).Scan(&stale))
 		if stale {
