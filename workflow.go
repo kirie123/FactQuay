@@ -28,6 +28,12 @@ func (q *request) workflow(r *http.Request, p []string) M {
 	case "POST /v1/proposals/preview", "POST /v1/proposals":
 		q.allow("sales", "manager", "analyst")
 		kind := in.str("kind")
+		if q.externalCRM {
+			switch kind {
+			case "candidate.convert", "opportunity.advance", "payment.record", "company.create", "contact.create":
+				fail(403, "EXTERNAL_AUTHORITY")
+			}
+		}
 		values := object(in["values"])
 		require(values.str("title") != "")
 		salesKind := kind == "company.create" || kind == "contact.create" || kind == "opportunity.advance" || kind == "payment.record"
@@ -200,7 +206,8 @@ func (q *request) decide(id string) M {
 		fail(409, "ALREADY_DECIDED")
 	}
 	equalRevision(in["proposal_revision"], prop.Revision)
-	if prop.Owner == q.actor || prop.Data.str("sponsor") == q.actor {
+	selfAllowed := q.personal && (prop.Data.str("kind") == "hypothesis.create" || prop.Data.str("kind") == "candidate.convert" || prop.Data.str("kind") == "candidate.suggest")
+	if !selfAllowed && (prop.Owner == q.actor || prop.Data.str("sponsor") == q.actor) {
 		fail(403, "FORBIDDEN")
 	}
 	decision := in.str("decision")

@@ -63,8 +63,9 @@ func require(b bool) {
 }
 
 type request struct {
-	sponsor, purpose string
-	pending          []change
+	personal, externalCRM bool
+	sponsor, purpose      string
+	pending               []change
 	context.Context
 	tx                                        pgx.Tx
 	tenant, domain, actor, role, op, key, rid string
@@ -159,9 +160,9 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	check(err)
 	if strings.HasPrefix(r.URL.Path, "/admin/v1/") && r.Method == "POST" {
-		q.exec("select policy from tenants where id=$1 for update", q.tenant)
+		check(q.row("select personal,external_crm from tenants where id=$1 for update", q.tenant).Scan(&q.personal, &q.externalCRM))
 	} else {
-		q.exec("select policy from tenants where id=$1 for share", q.tenant)
+		check(q.row("select personal,external_crm from tenants where id=$1 for share", q.tenant).Scan(&q.personal, &q.externalCRM))
 	}
 	err = q.row("select domain,actor,kind,coalesce(sponsor,''),purpose from effective_members where digest=$1 and tenant=$2", digest, q.tenant).Scan(&q.domain, &q.actor, &q.role, &q.sponsor, &q.purpose)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -233,7 +234,7 @@ func (s *service) auditDenied(q *request, status int) {
 	}
 }
 func main() {
-	if len(os.Args) > 1 && os.Args[1] != "rotate" && os.Args[1] != "issue" && os.Args[1] != "migrate" {
+	if len(os.Args) > 1 && os.Args[1] != "init" && os.Args[1] != "rotate" && os.Args[1] != "issue" && os.Args[1] != "migrate" {
 		os.Exit(cli(os.Args[1:]))
 	}
 	ctx := context.Background()
@@ -244,6 +245,16 @@ func main() {
 	defer db.Close()
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "init":
+			if len(os.Args) != 4 || !safeID.MatchString(os.Args[2]) {
+				log.Fatal("init TENANT personal|team|external")
+			}
+			mode := os.Args[3]
+			if mode != "team" && mode != "personal" && mode != "external" {
+				log.Fatal("unknown mode")
+			}
+			_, err = db.Exec(ctx, "insert into tenants(id,personal,external_crm) values($1,$2,$3)", os.Args[2], mode == "personal", mode == "external")
+			check(err)
 		case "migrate":
 			_, err = db.Exec(ctx, schema)
 			check(err)

@@ -71,7 +71,7 @@ func (q *request) route(r *http.Request) M {
 	}
 	in := q.input
 	if q.op == "GET /v1/context" {
-		return M{"tenant": q.tenant, "domain": q.domain, "actor": q.actor, "role": q.role, "sponsor": q.sponsor, "purpose": q.purpose}
+		return M{"tenant": q.tenant, "domain": q.domain, "actor": q.actor, "role": q.role, "sponsor": q.sponsor, "purpose": q.purpose, "personal": q.personal, "external_crm": q.externalCRM}
 	}
 	if q.op == "POST /v1/records/aggregate" {
 		q.allow("manager")
@@ -131,6 +131,9 @@ func (q *request) route(r *http.Request) M {
 		q.allow("sales", "manager")
 		v := q.get(p[2], true)
 		require(v.State == "open" && (v.Collection == "candidates" || v.Collection == "opportunities"))
+		if q.externalCRM && v.Collection == "opportunities" {
+			fail(403, "EXTERNAL_AUTHORITY")
+		}
 		if fmt.Sprint(in["revision"]) != fmt.Sprint(v.Revision) {
 			fail(409, "VERSION_CONFLICT")
 		}

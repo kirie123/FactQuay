@@ -123,9 +123,9 @@ async function show(id){
  if(['sales','manager','engineer'].includes(who.role))editor(d,'追加跟进',['note'],async(body,key)=>{
  await api('records/'+v.id+'/activities',body,key);await show(v.id)
  })
- if(v.collection==='candidates'&&v.owner&&['manager','sales','analyst'].includes(who.role))editor(d,'申请转为商机',['title','next_action','next_action_at','inference','counterevidence'],async(values,key)=>{
+ if(v.collection==='candidates'&&v.owner&&['manager','sales','analyst'].includes(who.role))editor(d,who.external_crm?'申请外部核对':'申请转为商机',['title','next_action','next_action_at','inference','counterevidence'],async(values,key)=>{
  const {inference,counterevidence,...rest}=values
- const proposal={kind:'candidate.convert',target:{id:v.id,revision:v.revision},values:{...rest,owner_id:v.owner},inference,counterevidence}
+ const proposal={kind:who.external_crm?'candidate.suggest':'candidate.convert',target:{id:v.id,revision:v.revision},values:{...rest,owner_id:v.owner},inference,counterevidence}
  await api('proposals/preview',proposal)
  const result=await api('proposals',proposal,key);await show(result.proposal_id)
  })

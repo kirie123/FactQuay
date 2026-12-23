@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS tenants (
  id text PRIMARY KEY, policy bigint NOT NULL DEFAULT 1,
  head bigint NOT NULL DEFAULT 0, personal boolean NOT NULL DEFAULT false
 );
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS external_crm boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS stream_heads(id text PRIMARY KEY REFERENCES tenants, head bigint NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS identities (
  digest bytea PRIMARY KEY, tenant text NOT NULL REFERENCES tenants,

@@ -593,6 +593,23 @@ func TestRecords(t *testing.T) {
 		}
 		call(delegated, "GET", "context", "", "", 401)
 	})
+	t.Run("personal and external CRM", func(t *testing.T) {
+		personal, external := uid(), uid()
+		exec("insert into tenants(id,personal,external_crm) values($1,true,false),($2,false,true)", personal, external)
+		me := issue(personal, "private", "manager")
+		proposal := call(me, "POST", "proposals", uid(), `{"kind":"hypothesis.create","values":{"title":"Research"},"inference":"Need evidence"}`, 202)
+		if len(call(me, "GET", "queues/review", "", "", 200)["items"].([]any)) != 1 {
+			t.Fatal("personal queue")
+		}
+		path := "proposals/" + proposal.str("proposal_id")
+		decision := `{"decision":"approved","proposal_revision":1}`
+		code := call(me, "POST", path+"/confirmations", uid(), decision, 200).str("confirmation")
+		call(me, "POST", path+"/decisions", uid(), strings.TrimSuffix(decision, "}")+",\"confirmation\":\""+code+"\"}", 200)
+		agent := issue(external, "company", "analyst")
+		call(agent, "POST", "proposals", uid(), `{"kind":"candidate.convert"}`, 403)
+		exec("insert into objects(tenant,domain,id,collection,data) values($1,'company','C','candidates','{\"observation\":\"O\"}')", external)
+		call(agent, "POST", "proposals", uid(), `{"kind":"candidate.suggest","target":{"id":"C","revision":1},"values":{"title":"External check"}}`, 202)
+	})
 	path := "records/" + id
 	call("bad", "GET", "context", "", "", 401)
 	call(x, "GET", path, "", "", 200)

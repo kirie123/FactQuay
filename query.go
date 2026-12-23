@@ -56,7 +56,7 @@ func (q *request) query(r *http.Request, p []string) M {
 			q.allow("manager", "engineer")
 			cond = "state='pending_review' and collection='observations'"
 			if q.role == "manager" {
-				cond = "state='pending_review' and (collection='observations' or (collection='proposals' and owner<>" + bind(q.actor) + "))"
+				cond = "state='pending_review' and (collection='observations' or (collection='proposals' and ((owner<>" + bind(q.actor) + " and coalesce(data->>'sponsor','')<>" + bind(q.actor) + ") or (" + bind(q.personal) + "::boolean and data->>'kind' in ('hypothesis.create','candidate.convert','candidate.suggest')))))"
 			}
 		case "needs_evidence":
 			cond = "state='needs_evidence' and owner=" + bind(q.actor)
