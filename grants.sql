@@ -8,3 +8,5 @@ GRANT SELECT,INSERT,UPDATE ON watches,extracts TO fq_runtime;
 GRANT SELECT,INSERT,UPDATE ON subscriptions,manifests,actions TO fq_runtime;
 GRANT SELECT,INSERT,UPDATE ON jobs TO fq_runtime;
 GRANT SELECT,INSERT,DELETE ON chunks,job_manifest TO fq_runtime;
+GRANT INSERT,UPDATE(revoked) ON identities TO fq_runtime;
+GRANT SELECT ON audit TO fq_runtime;

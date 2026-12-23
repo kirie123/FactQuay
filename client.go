@@ -18,6 +18,9 @@ import (
 type endpoint struct{ cli, tool, method, path, description string }
 
 var endpoints = []endpoint{
+	{"admin add", "", "POST", "admin/v1/members", ""},
+	{"admin revoke", "", "POST", "admin/v1/revoke", ""},
+	{"admin audit", "", "GET", "admin/v1/audit", ""},
 	{"jobs create", "", "POST", "jobs", ""},
 	{"jobs get", "", "GET", "jobs/{id}", ""},
 	{"jobs cancel", "", "POST", "jobs/{id}/cancel", ""},
@@ -84,6 +87,9 @@ func (c client) invoke(ctx context.Context, e endpoint, id, key string, in M) (M
 		raw = nil
 	}
 	addr := strings.TrimRight(c.base, "/") + "/v1/" + strings.ReplaceAll(e.path, "{id}", id)
+	if strings.HasPrefix(e.path, "admin/") {
+		addr = strings.TrimRight(c.base, "/") + "/" + e.path
+	}
 	req, err := http.NewRequestWithContext(ctx, e.method, addr, bytes.NewReader(raw))
 	if err != nil {
 		return invalid, 400

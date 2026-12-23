@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -256,6 +257,32 @@ func TestRecords(t *testing.T) {
 		c := post("", `{"kind":"export","collection":"observations"}`).str("job_id")
 		post("/"+c+"/cancel", "")
 		call(mgr, "GET", "jobs/"+c+"/chunks?part=0", "", "", 422)
+	})
+	t.Run("admin", func(t *testing.T) {
+		ts := httptest.NewServer(&s)
+		defer ts.Close()
+		admin := client{ts.URL, issue(b, "admin", "admin")}
+		auditor := client{ts.URL, issue(b, "admin", "auditor")}
+		key := uid()
+		u := client{ts.URL, key}
+		for _, v := range []struct {
+			c    client
+			e    endpoint
+			body M
+			want int
+		}{
+			{admin, endpoints[0], M{"actor": "user", "role": "sales", "ttl_minutes": 30, "digest": hex.EncodeToString(hash(key))}, 200},
+			{u, byTool("fq_context"), nil, 200},
+			{u, endpoints[1], M{"actor": "user"}, 403},
+			{admin, endpoints[1], M{"actor": "user"}, 200},
+			{u, byTool("fq_context"), nil, 401},
+			{auditor, endpoints[2], nil, 200},
+		} {
+			result, status := v.c.invoke(ctx, v.e, "", uid(), v.body)
+			if status != v.want {
+				t.Error(status, result)
+			}
+		}
 	})
 	path := "records/" + id
 	call("bad", "GET", "context", "", "", 401)

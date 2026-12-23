@@ -138,7 +138,11 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(401, "UNAUTHENTICATED")
 	}
 	check(err)
-	q.exec("select policy from tenants where id=$1 for share", q.tenant)
+	if strings.HasPrefix(r.URL.Path, "/admin/v1/") && r.Method == "POST" {
+		q.exec("select policy from tenants where id=$1 for update", q.tenant)
+	} else {
+		q.exec("select policy from tenants where id=$1 for share", q.tenant)
+	}
 	err = q.row("select domain,actor,kind from identities where digest=$1 and tenant=$2 and not revoked and expires>clock_timestamp()", digest, q.tenant).Scan(&q.domain, &q.actor, &q.role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		fail(401, "UNAUTHENTICATED")
@@ -161,7 +165,11 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if out == nil {
-		out = q.route(r)
+		if strings.HasPrefix(r.URL.Path, "/admin/v1/") {
+			out = q.admin()
+		} else {
+			out = q.route(r)
+		}
 		if write {
 			out["receipt_id"] = receipt
 			q.exec("update receipts set response=$1,status=$2 where id=$3", out, q.status, receipt)
@@ -173,7 +181,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] != "issue" && os.Args[1] != "migrate" {
+	if len(os.Args) > 1 && os.Args[1] != "rotate" && os.Args[1] != "issue" && os.Args[1] != "migrate" {
 		os.Exit(cli(os.Args[1:]))
 	}
 	ctx := context.Background()
@@ -187,12 +195,24 @@ func main() {
 		case "migrate":
 			_, err = db.Exec(ctx, schema)
 			check(err)
-		case "issue":
+		case "issue", "rotate":
 			if len(os.Args) != 6 {
 				log.Fatal("issue TENANT DOMAIN ACTOR ROLE")
 			}
 			t, d, a, k := os.Args[2], os.Args[3], os.Args[4], os.Args[5]
+			if !(validRole(k) || k == "admin") || !safeID.MatchString(a) || !safeID.MatchString(t) || !safeID.MatchString(d) {
+				log.Fatal("invalid identity")
+			}
 			token := uid()
+			if os.Args[1] == "rotate" {
+				tag, e := db.Exec(ctx, "update identities set digest=$1,expires=now()+interval '24 hours' where tenant=$2 and domain=$3 and actor=$4 and kind=$5 and not revoked", hash(token), t, d, a, k)
+				check(e)
+				if tag.RowsAffected() != 1 {
+					log.Fatal("no active member")
+				}
+				fmt.Println(token)
+				return
+			}
 			_, err = db.Exec(ctx, "insert into tenants(id) values($1) on conflict do nothing", t)
 			check(err)
 			_, err = db.Exec(ctx, "insert into identities values($1,$2,$3,$4,$5,now()+interval '24 hours',false)", hash(token), t, a, d, k)
