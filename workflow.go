@@ -31,13 +31,18 @@ func (q *request) workflow(r *http.Request, p []string) M {
 		values := object(in["values"])
 		require(values.str("title") != "")
 		salesKind := kind == "company.create" || kind == "contact.create" || kind == "opportunity.advance" || kind == "payment.record"
-		for k := range values {
-			switch k {
-			case "title", "owner_id", "next_action", "next_action_at", "reason":
-			case "stage", "amount", "currency", "payment_ref", "paid_on", "contact_detail", "registration", "jurisdiction", "from", "until":
-				require(salesKind)
-			default:
-				fail(422, "INVALID_INPUT")
+		template, templated := templates[kind]
+		if templated {
+			template.validate(values)
+		} else {
+			for k := range values {
+				switch k {
+				case "title", "owner_id", "next_action", "next_action_at", "reason":
+				case "stage", "amount", "currency", "payment_ref", "paid_on", "contact_detail", "registration", "jurisdiction", "from", "until":
+					require(salesKind)
+				default:
+					fail(422, "INVALID_INPUT")
+				}
 			}
 		}
 		data := M{"kind": kind, "title": values.str("title"), "values": values, "inference": in.str("inference"), "counterevidence": in.str("counterevidence")}
@@ -69,10 +74,8 @@ func (q *request) workflow(r *http.Request, p []string) M {
 			if kind == "candidate.reject" {
 				require(values.str("reason") != "")
 			}
-		case "hypothesis.create", "exception.create":
-			require(in.str("inference") != "")
 		default:
-			fail(422, "INVALID_INPUT")
+			require(templated && in.str("inference") != "")
 		}
 		if q.op == "POST /v1/proposals/preview" {
 			return M{"changes": data, "requires": "manager"}
@@ -220,12 +223,9 @@ func (q *request) decide(id string) M {
 			q.applySales(kind, values, &source, &prop)
 		} else {
 			target := record{Owner: prop.Owner, Data: values}
-			switch kind {
-			case "hypothesis.create":
-				target.Collection = "hypotheses"
-			case "exception.create":
-				target.Collection = "exceptions"
-			default:
+			if template, ok := templates[kind]; ok {
+				template.apply(&target, prop)
+			} else {
 				if source.Data.str("observation") != prop.Data.str("evidence") {
 					fail(409, "STALE_EVIDENCE")
 				}

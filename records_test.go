@@ -544,6 +544,32 @@ func TestRecords(t *testing.T) {
 			t.Error("unprocessed work")
 		}
 	})
+	t.Run("template identity and feedback", func(t *testing.T) {
+		rep := issue(b, "template", "analyst")
+		mgr := issue(b, "template", "manager")
+		request := func(tok, path string, body M, status int) M {
+			raw, _ := json.Marshal(body)
+			return call(tok, "POST", path, uid(), string(raw), status)
+		}
+		create := func(line, decision string, status int) {
+			body := M{"kind": "exception.create", "values": M{"supplier": "S", "order_no": "A", "line": line, "delivery": "1", "title": "late"}, "inference": "deadline"}
+			id := request(rep, "proposals", body, 202).str("proposal_id")
+			path := "proposals/" + id
+			confirm := M{"decision": decision, "proposal_revision": 1}
+			confirm["confirmation"] = request(mgr, path+"/confirmations", confirm, 200).str("confirmation")
+			request(mgr, path+"/decisions", confirm, status)
+		}
+		create("L1", "approved", 200)
+		create("L1", "approved", 409)
+		create("L2", "approved", 200)
+		create("L3", "needs_evidence", 200)
+		create("L4", "rejected", 200)
+		results := request(rep, "records/search", M{"collection": "exceptions"}, 200)
+		if len(results["items"].([]any)) != 2 {
+			t.Fatal("unexpected deliveries")
+		}
+		request(rep, "proposals", M{"kind": "exception.create", "values": M{"title": "missing batch"}, "inference": "late"}, 422)
+	})
 	path := "records/" + id
 	call("bad", "GET", "context", "", "", 401)
 	call(x, "GET", path, "", "", 200)

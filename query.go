@@ -21,6 +21,11 @@ var collections = map[string][]string{
 	"exceptions":    {"title", "next_action"},
 }
 
+func init() {
+	for _, t := range templates {
+		collections[t.Collection] = t.Fields
+	}
+}
 func (q *request) query(r *http.Request, p []string) M {
 	in := q.input
 	count := 20
@@ -31,7 +36,7 @@ func (q *request) query(r *http.Request, p []string) M {
 	bind := func(x any) string { args = append(args, x); return "$" + strconv.Itoa(len(args)) }
 	switch {
 	case q.op == "GET /v1/collections":
-		return M{"collections": collections}
+		return M{"collections": collections, "templates": templates}
 	case len(p) == 4 && p[1] == "collections" && p[3] == "schema" && r.Method == "GET":
 		fields, ok := collections[p[2]]
 		if !ok {

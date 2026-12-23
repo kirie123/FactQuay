@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS objects (
  PRIMARY KEY(tenant,domain,id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS project_keys ON objects(tenant,domain,collection,(data->>'project')) WHERE collection IN ('candidates','opportunities');
+CREATE UNIQUE INDEX IF NOT EXISTS template_keys ON objects(tenant,domain,collection,(data->>'business_key')) WHERE data ? 'business_key';
 CREATE UNIQUE INDEX IF NOT EXISTS registered_company ON objects(tenant,domain,(data->>'jurisdiction'),(data->>'registration')) WHERE collection='companies';
 CREATE UNIQUE INDEX IF NOT EXISTS payment_reference ON objects(tenant,domain,(data->>'payment_ref')) WHERE collection='payments';
 CREATE INDEX IF NOT EXISTS listing ON objects(tenant,domain,collection,updated,id);
