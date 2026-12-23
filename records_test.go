@@ -133,7 +133,7 @@ func TestRecords(t *testing.T) {
 		defer cs.Close()
 		tools, e := cs.ListTools(ctx, nil)
 		check(e)
-		if len(tools.Tools) != 13 {
+		if len(tools.Tools) != 16 {
 			t.Fatal(len(tools.Tools))
 		}
 		for _, tool := range tools.Tools {
@@ -150,6 +150,50 @@ func TestRecords(t *testing.T) {
 		check(e)
 		if res.IsError {
 			t.Fatal(res.Content)
+		}
+	})
+	t.Run("lease fencing and extraction", func(t *testing.T) {
+		mgr, worker, extractor, agent := issue(b, "jobs", "manager"), issue(b, "jobs", "collector"), issue(b, "jobs", "extractor"), issue(b, "jobs", "analyst")
+		post := func(token, path string, v M, status int) M {
+			raw, _ := json.Marshal(v)
+			return call(token, "POST", path, uid(), string(raw), status)
+		}
+		actor := call(worker, "GET", "context", "", "", 200).str("actor")
+		watch := M{"watch_id": "W1"}
+		post(mgr, "watches", M{"watch_id": "W1", "collector": actor}, 200)
+		post(agent, "leases", watch, 403)
+		l := post(worker, "leases", watch, 200)
+		l["watch_id"] = "W1"
+		post(worker, "leases/"+l.str("lease_id")+"/renew", l, 200)
+		exec("update watches set expires=now() where tenant=$1", b)
+		next := post(worker, "leases", watch, 200)
+		post(worker, "ingest-batches", l, 409)
+		next["watch_id"] = "W1"
+		next["next"] = "p1"
+		next["parsed"] = true
+		next["items"] = []M{{"external_id": "P17", "excerpt": "requirements", "version": 1}}
+		result := post(worker, "ingest-batches", next, 200)
+		if integer(result["added"]) != 1 {
+			t.Fatal("not captured")
+		}
+		next["from"] = "p1"
+		next["next"] = "p2"
+		next["checkpoint_version"] = 1
+		result = post(worker, "ingest-batches", next, 200)
+		if integer(result["added"]) != 0 {
+			t.Fatal("duplicate")
+		}
+		task := post(extractor, "extractions/claim", watch, 200)
+		id := task.str("extraction_id")
+		post(extractor, "extractions/"+id+"/renew", task, 200)
+		task["status"] = "done"
+		post(extractor, "extractions/"+id+"/results", task, 200)
+		post(extractor, "extractions/"+id+"/results", task, 409)
+		if post(extractor, "extractions/claim", watch, 200).str("status") != "empty" {
+			t.Fatal("queue not empty")
+		}
+		for _, suffix := range []string{"", "/health", "/digest"} {
+			call(agent, "GET", "watches/W1"+suffix, "", "", 200)
 		}
 	})
 	path := "records/" + id

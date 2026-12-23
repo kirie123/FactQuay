@@ -56,6 +56,10 @@ func (q *request) route(r *http.Request) M {
 	if q.op == "GET /v1/context" {
 		return M{"tenant": q.tenant, "domain": q.domain, "actor": q.actor, "role": q.role}
 	}
+	switch p[1] {
+	case "watches", "leases", "ingest-batches", "extractions":
+		return q.scan(r, p)
+	}
 	q.allow("sales", "manager", "engineer", "analyst")
 	if len(p) == 3 && p[1] == "receipts" && r.Method == "GET" {
 		var m M

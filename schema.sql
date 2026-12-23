@@ -42,10 +42,26 @@ CREATE TABLE IF NOT EXISTS audit (
  tenant text NOT NULL, domain text NOT NULL, actor text NOT NULL, op text NOT NULL,
  request_id text NOT NULL, status int NOT NULL, created timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+CREATE TABLE IF NOT EXISTS watches(
+ tenant text NOT NULL,domain text NOT NULL,id text NOT NULL,
+ collector text NOT NULL, generation int NOT NULL DEFAULT 0, lease_id text NOT NULL DEFAULT '',
+ expires timestamptz NOT NULL DEFAULT '-infinity', checkpoint int NOT NULL DEFAULT 0,
+ cursor_value text NOT NULL DEFAULT '', last_ok timestamptz, remaining int NOT NULL DEFAULT 10000,
+ PRIMARY KEY(tenant,domain,id)
+);
+CREATE TABLE IF NOT EXISTS extracts(
+ tenant text NOT NULL,domain text NOT NULL,id text NOT NULL,watch_id text NOT NULL,
+ external_id text NOT NULL,version int NOT NULL,excerpt text NOT NULL,
+ state text NOT NULL DEFAULT 'ready', actor text, generation int NOT NULL DEFAULT 0,
+ expires timestamptz NOT NULL DEFAULT '-infinity', observation text, created timestamptz DEFAULT now(),
+ PRIMARY KEY(tenant,domain,id), UNIQUE(tenant,domain,watch_id,external_id,version),
+ FOREIGN KEY(tenant,domain,watch_id) REFERENCES watches
+);
+CREATE INDEX IF NOT EXISTS ready_work ON extracts(tenant,domain,watch_id,state,created);
 DO $$
 DECLARE tab text;
 BEGIN
- FOREACH tab IN ARRAY ARRAY['objects','versions','events','receipts','audit'] LOOP
+ FOREACH tab IN ARRAY ARRAY['watches','extracts','objects','versions','events','receipts','audit'] LOOP
  EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',tab);
  EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',tab);
  EXECUTE format('DROP POLICY IF EXISTS scope ON %I',tab);

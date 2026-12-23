@@ -18,6 +18,16 @@ import (
 type endpoint struct{ cli, tool, method, path, description string }
 
 var endpoints = []endpoint{
+	{"watches get", "fq_watch", "GET", "watches/{id}", "Read approved source state"},
+	{"watches health", "fq_health", "GET", "watches/{id}/health", "Read backlog and coverage"},
+	{"watches digest", "fq_digest", "GET", "watches/{id}/digest", "List recent observations"},
+	{"watches create", "", "POST", "watches", ""},
+	{"scans claim", "", "POST", "leases", ""},
+	{"scans renew", "", "POST", "leases/{id}/renew", ""},
+	{"scans batch", "", "POST", "ingest-batches", ""},
+	{"extracts claim", "", "POST", "extractions/claim", ""},
+	{"extracts renew", "", "POST", "extractions/{id}/renew", ""},
+	{"extracts finish", "", "POST", "extractions/{id}/results", ""},
 	{"whoami", "fq_context", "GET", "context", "Show current tenant and effective role"},
 	{"collections list", "fq_collections", "GET", "collections", "List supported collections"},
 	{"schema show", "fq_describe", "GET", "collections/{id}/schema", "Show collection fields"},
@@ -80,7 +90,7 @@ func (c client) invoke(ctx context.Context, e endpoint, id, key string, in M) (M
 }
 func (c client) bridge(ctx context.Context) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "factquay", Version: "0.1.0"}, nil)
-	who, _ := c.invoke(ctx, endpoints[0], "", "", nil)
+	who, _ := c.invoke(ctx, byTool("fq_context"), "", "", nil)
 	for _, e := range endpoints {
 		if e.tool == "" {
 			continue
@@ -172,7 +182,7 @@ func cli(args []string) int {
 				if e.tool != "fq_propose" {
 					return 2
 				}
-				e = endpoints[9]
+				e = byTool("fq_preview")
 				continue
 			}
 			if len(args) == 0 {
@@ -227,4 +237,12 @@ func cli(args []string) int {
 	}
 	fmt.Fprintln(os.Stderr, "unknown command")
 	return 2
+}
+func byTool(name string) endpoint {
+	for _, e := range endpoints {
+		if e.tool == name {
+			return e
+		}
+	}
+	panic("missing endpoint")
 }
