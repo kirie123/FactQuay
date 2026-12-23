@@ -54,6 +54,18 @@ $env:FQ_TOKEN = $agent
 
 在 MCP 客户端将启动命令设为构建出的绝对路径，参数为 mcp，传入 FQ_URL 和仅有分析权限的 FQ_TOKEN。也可用 docker compose exec -T -e FQ_TOKEN app factquay mcp。凭据通过宿主的安全存储注入。也可用支持 Bearer 凭据的本机 MCP 客户端连接 http://127.0.0.1:8077/mcp，使用分析员身份。无状态 HTTP 入口只支持 POST，不提供 OAuth 登录和浏览器跨域调用。后台凭据和主管会话不可继承。具体可用命令见 [client.go](../client.go)。
 
+## 从一个受控来源连续采集
+
+[Python 示例](../examples/feed.py)只读取运维人员指定的 JSON 接口。将 FQ_SOURCE 设为获准接口的固定地址，非本机地址强制使用 HTTPS，不跟随跳转。不要用模型输出拼接该地址。先发放 collector 角色给 crawler、extractor 角色给 reader，并由主管调用 watches create 提交 {"watch_id":"W","collector":"crawler"}。各进程按职责注入 FQ_COLLECTOR 或 FQ_EXTRACTOR，FQ_URL 指向服务。
+
+来源接收 cursor 参数，首次为空。示例返回体如下。
+
+~~~json
+{"complete":true,"next":"page2","items":[{"external_id":"P17","version":1,"excerpt":"Submit revision list"}]}
+~~~
+
+外部调度器调用 python examples/feed.py collect W cycle1，一次确认一页。相同操作超时复用 cycle1，下次新扫描改用新编号，等上一租约到期再开始，默认 60 秒。调用 python examples/feed.py extract W work1 领取一次抽取，下一项使用 work2，直至返回 empty。示例只把摘录送人工复核。遇到已知来源停机、许可变动或页内容不完整时，先停用调度器。上游必须提供可比较的版本号、连续游标与获准保存的摘录。
+
 ## 升级和停用
 
 先在隔离环境保留数据库备份并还原核验。使用相同 Compose 项目名和 .env，执行 docker compose up -d --build。若表结构已不兼容，不要只回退镜像。使用 docker compose stop 停止，docker compose start 恢复，docker compose down 保留命名卷。此配置不自动建立异机备份。

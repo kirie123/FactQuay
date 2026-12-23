@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	process "os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -465,6 +466,53 @@ func TestRecords(t *testing.T) {
 			}
 		}
 
+	})
+	t.Run("feed", func(t *testing.T) {
+		py, err := process.LookPath("python")
+		if err != nil {
+			t.Skip("Python 3 not installed")
+		}
+		ts := httptest.NewServer(s)
+		defer ts.Close()
+		feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "" {
+				t.Error("credentials forwarded")
+			}
+			cursor := r.URL.Query().Get("cursor")
+			next := "a"
+			if cursor == "a" {
+				next = "b"
+			} else if cursor != "" {
+				t.Error("bad cursor")
+			}
+			send(w, 200, M{"next": next, "complete": true, "items": []M{{"external_id": "P17", "version": 1, "excerpt": "example"}}})
+		}))
+		defer feed.Close()
+		mgr, collector, extractor := issue(b, "feed", "manager"), issue(b, "feed", "collector"), issue(b, "feed", "extractor")
+		actor := call(collector, "GET", "context", "", "", 200).str("actor")
+		call(mgr, "POST", "watches", uid(), "{\"watch_id\":\"W\",\"collector\":\""+actor+"\"}", 200)
+		run := func(action, name string) M {
+			cmd := process.Command(py, "examples/feed.py", action, "W", name)
+			cmd.Env = []string{"FQ_URL=" + ts.URL, "FQ_SOURCE=" + feed.URL, "FQ_COLLECTOR=" + collector, "FQ_EXTRACTOR=" + extractor, "SystemRoot=" + os.Getenv("SystemRoot"), "PATH=" + os.Getenv("PATH")}
+			out, e := cmd.CombinedOutput()
+			if e != nil {
+				t.Fatalf("%v %s", e, out)
+			}
+			var result M
+			check(json.Unmarshal(out, &result))
+			return result
+		}
+		first := run("collect", "1")
+		if run("collect", "1").str("batch_id") != first.str("batch_id") {
+			t.Fatal("replayed batch")
+		}
+		exec("update watches set expires=now() where tenant=$1 and domain='feed'", b)
+		if integer(run("collect", "2")["added"]) != 0 {
+			t.Fatal("unexpected duplicate")
+		}
+		if run("extract", "1").str("status") != "done" || run("extract", "2").str("status") != "empty" {
+			t.Error("unprocessed work")
+		}
 	})
 	path := "records/" + id
 	call("bad", "GET", "context", "", "", 401)
