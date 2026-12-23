@@ -1,0 +1,208 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"time"
+)
+
+func object(x any) M { v, ok := x.(map[string]any); require(ok); return M(v) }
+func equalRevision(x any, rev int) {
+	if fmt.Sprint(x) != fmt.Sprint(rev) {
+		fail(409, "VERSION_CONFLICT")
+	}
+}
+
+func (q *request) workflow(r *http.Request, p []string) M {
+	in := q.input
+	switch q.op {
+	case "POST /v1/observations":
+		q.allow("sales", "engineer", "analyst", "manager")
+		require(in.str("source_version_id") != "" && in.str("excerpt") != "" && len(in.str("excerpt")) <= 4096)
+		q.save(record{Collection: "observations", Owner: q.actor, State: "pending_review", Data: M{"source_version_id": in.str("source_version_id"), "locator": in.str("locator"), "excerpt": in.str("excerpt"), "watch_id": in.str("watch_id")}}, "observation.submitted")
+		q.status = 202
+		return M{"status": "accepted", "next_action": "read_authorized_queue"}
+	case "POST /v1/proposals/preview", "POST /v1/proposals":
+		q.allow("sales", "manager", "analyst")
+		kind := in.str("kind")
+		values := object(in["values"])
+		require(values.str("title") != "")
+		for k := range values {
+			switch k {
+			case "title", "owner_id", "next_action", "next_action_at", "reason":
+			default:
+				fail(422, "INVALID_INPUT")
+			}
+		}
+		data := M{"kind": kind, "title": values.str("title"), "values": values, "inference": in.str("inference"), "counterevidence": in.str("counterevidence")}
+		switch kind {
+		case "candidate.convert", "candidate.reject", "candidate.suggest":
+			target := object(in["target"])
+			v := q.get(target.str("id"), false)
+			require(v.Collection == "candidates" && v.State == "open")
+			equalRevision(target["revision"], v.Revision)
+			data["parent"] = v.ID
+			data["baseline"] = v.Revision
+			data["evidence"] = v.Data.str("observation")
+			require(data["evidence"] != "")
+			if kind == "candidate.convert" {
+				_, e := time.Parse(time.RFC3339, values.str("next_action_at"))
+				require(e == nil && values.str("owner_id") != "" && values.str("next_action") != "")
+			}
+			if kind == "candidate.reject" {
+				require(values.str("reason") != "")
+			}
+		case "hypothesis.create", "exception.create":
+			require(in.str("inference") != "")
+		default:
+			fail(422, "INVALID_INPUT")
+		}
+		if q.op == "POST /v1/proposals/preview" {
+			return M{"changes": data, "requires": "manager"}
+		}
+		data["expires_at"] = time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339)
+		prop := q.save(record{Collection: "proposals", Owner: q.actor, State: "pending_review", Data: data}, "proposal.created")
+		q.status = 202
+		return M{"proposal_id": prop.ID, "proposal_revision": 1, "status": prop.State, "next_action": "await_human"}
+	}
+	if len(p) == 3 && r.Method == "GET" && p[1] == "proposals" {
+		v := q.get(p[2], false)
+		require(v.Collection == "proposals")
+		return M{"proposal": v}
+	}
+	if len(p) == 4 && r.Method == "GET" && p[1] == "claims" && p[3] == "evidence" {
+		v := q.get(p[2], false)
+		require(v.Collection == "observations")
+		return M{"evidence": v}
+	}
+	if len(p) == 4 && r.Method == "POST" {
+		if p[1] == "observations" && p[3] == "reviews" {
+			return q.reviewObservation(p[2])
+		}
+		if p[1] == "proposals" && p[3] == "decisions" {
+			return q.decide(p[2])
+		}
+	}
+	fail(404, "NOT_FOUND")
+	return nil
+}
+
+// Identity components are encoded as a tuple rather than concatenated with a delimiter.
+func (q *request) reviewObservation(id string) M {
+	q.allow("manager", "engineer")
+	in := q.input
+	key := []string{}
+	for _, k := range []string{"issuer", "notice", "lot", "phase"} {
+		v := in.str(k)
+		require(v != "" && len(v) <= 128)
+		key = append(key, v)
+	}
+	raw, e := json.Marshal(key)
+	check(e)
+	project := string(raw)
+	q.exec("select pg_advisory_xact_lock(hashtextextended($1,0))", q.tenant+q.domain+project)
+	obs := q.get(id, true)
+	require(obs.Collection == "observations" && obs.State == "pending_review")
+	equalRevision(in["revision"], obs.Revision)
+	require(in.str("title") != "")
+	var prev string
+	check(q.row("select coalesce((select id from objects where collection='candidates' and data->>'project'=$1),'')", project).Scan(&prev))
+	v := record{Collection: "candidates", Data: M{"project": project, "title": in.str("title")}}
+	update := prev == ""
+	if prev != "" {
+		v = q.get(prev, true)
+		update = in.str("replaces") == v.Data.str("observation")
+		if in.str("replaces") != "" && !update {
+			fail(409, "STALE_EVIDENCE")
+		}
+	}
+	if update {
+		v.Data["observation"] = obs.ID
+		v.Data["title"] = in.str("title")
+		v = q.save(v, "candidate.evidence")
+	}
+	obs.Data["parent"] = v.ID
+	obs.State = "verified"
+	q.save(obs, "observation.verified")
+	return M{"candidate_id": v.ID, "revision": v.Revision}
+}
+
+func (q *request) decide(id string) M {
+	q.allow("manager")
+	in := q.input
+	pre := q.get(id, false)
+	require(pre.Collection == "proposals")
+	var source record
+	if parent := pre.Data.str("parent"); parent != "" {
+		source = q.get(parent, true)
+	}
+	prop := q.get(id, true)
+	if prop.State != "pending_review" {
+		fail(409, "ALREADY_DECIDED")
+	}
+	equalRevision(in["proposal_revision"], prop.Revision)
+	if prop.Owner == q.actor {
+		fail(403, "FORBIDDEN")
+	}
+	decision := in.str("decision")
+	require(decision == "approved" || decision == "rejected" || decision == "needs_evidence")
+	if decision == "approved" {
+		var active bool
+		check(q.row("select exists(select from identities where tenant=$1 and domain=$2 and actor=$3 and not revoked and expires>clock_timestamp())", q.tenant, q.domain, prop.Owner).Scan(&active))
+		if !active {
+			fail(403, "FORBIDDEN")
+		}
+		expires, e := time.Parse(time.RFC3339, prop.Data.str("expires_at"))
+		check(e)
+		if time.Now().After(expires) {
+			fail(409, "EXPIRED")
+		}
+		values := object(prop.Data["values"])
+		kind := prop.Data.str("kind")
+		target := record{Owner: prop.Owner, Data: values}
+		switch kind {
+		case "hypothesis.create":
+			target.Collection = "hypotheses"
+		case "exception.create":
+			target.Collection = "exceptions"
+		default:
+			if source.Data.str("observation") != prop.Data.str("evidence") {
+				fail(409, "STALE_EVIDENCE")
+			}
+			equalRevision(prop.Data["baseline"], source.Revision)
+			require(source.State == "open")
+			target.Data["parent"] = source.ID
+			target.Data["project"] = source.Data.str("project")
+			switch kind {
+			case "candidate.convert":
+				target.Collection = "opportunities"
+				target.Owner = values.str("owner_id")
+				var ok bool
+				check(q.row("select exists(select from identities where tenant=$1 and domain=$2 and actor=$3 and not revoked and expires>now() and kind in ('sales','manager'))", q.tenant, q.domain, target.Owner).Scan(&ok))
+				require(ok)
+				source.State = "converted"
+			case "candidate.suggest":
+				target.Collection = "suggestions"
+				source.State = "suggested"
+			case "candidate.reject":
+				source.State = "rejected"
+			default:
+				fail(422, "INVALID_INPUT")
+			}
+		}
+		if target.Collection != "" {
+			target = q.save(target, target.Collection+".created")
+			prop.Data["result"] = target.ID
+		}
+		if source.ID != "" {
+			source.Data["result"] = target.ID
+			q.save(source, "candidate.decided")
+		}
+	}
+	prop.State = decision
+	prop.Data["decided_by"] = q.actor
+	prop.Data["reason"] = in.str("reason")
+	q.save(prop, "proposal.decided")
+	return M{"status": decision, "result": prop.Data.str("result")}
+}

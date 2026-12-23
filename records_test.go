@@ -67,6 +67,51 @@ func TestRecords(t *testing.T) {
 		t.Errorf("%s %s: %d %s", method, path, w.Code, w.Body.String())
 		return out
 	}
+	t.Run("two reviewers and corrected evidence", func(t *testing.T) {
+		tenant := uid()
+		exec("insert into tenants(id) values($1)", tenant)
+		analyst, manager, second, engineer, sales := issue(tenant, "d", "analyst"), issue(tenant, "d", "manager"), issue(tenant, "d", "manager"), issue(tenant, "d", "engineer"), issue(tenant, "d", "sales")
+		ownerID := call(sales, "GET", "context", "", "", 200).str("actor")
+		add := func(replaces string) (string, string) {
+			call(analyst, "POST", "observations", uid(), `{"source_version_id":"E1","excerpt":"drawing list"}`, 202)
+			var oid string
+			check(admin.QueryRow(ctx, "select id from objects where tenant=$1 and state='pending_review' and collection='observations'", tenant).Scan(&oid))
+			body := `{"revision":1,"issuer":"A","notice":"17","lot":"A","phase":"I","title":"demo","replaces":"` + replaces + `"}`
+			call(analyst, "POST", "observations/"+oid+"/reviews", uid(), body, 403)
+			got := call(engineer, "POST", "observations/"+oid+"/reviews", uid(), body, 200)
+			return oid, got.str("candidate_id")
+		}
+		first, candidate := add("")
+		_, dup := add("")
+		if dup != candidate {
+			t.Fatal("duplicate candidate")
+		}
+		propose := func(rev string) string {
+			body := `{"kind":"candidate.convert","target":{"id":"` + candidate + `","revision":` + rev + `},"values":{"title":"test","owner_id":"` + ownerID + `","next_action":"call","next_action_at":"2027-01-12T00:00:00Z"}}`
+			call(analyst, "POST", "proposals/preview", "", body, 200)
+			return call(analyst, "POST", "proposals", uid(), body, 202).str("proposal_id")
+		}
+		old := propose("1")
+		add(first)
+		decision := `{"proposal_revision":1,"decision":"approved"}`
+		stale := call(manager, "POST", "proposals/"+old+"/decisions", uid(), decision, 409)
+		if stale.str("code") != "STALE_EVIDENCE" {
+			t.Error(stale)
+		}
+		path := "proposals/" + propose("2") + "/decisions"
+		call(analyst, "POST", path, uid(), decision, 403)
+		var wg sync.WaitGroup
+		for _, tok := range []string{manager, second} {
+			wg.Add(1)
+			go func() { defer wg.Done(); call(tok, "POST", path, uid(), decision, 200, 409) }()
+		}
+		wg.Wait()
+		var n int
+		check(admin.QueryRow(ctx, "select count(*) from objects where tenant=$1 and collection='opportunities'", tenant).Scan(&n))
+		if n != 1 {
+			t.Fatalf("opportunities: %d", n)
+		}
+	})
 	path := "records/" + id
 	call("bad", "GET", "context", "", "", 401)
 	call(x, "GET", path, "", "", 200)

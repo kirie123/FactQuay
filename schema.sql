@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS objects (
  updated timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(tenant,domain,id)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS project_keys ON objects(tenant,domain,collection,(data->>'project')) WHERE collection IN ('candidates','opportunities');
 CREATE INDEX IF NOT EXISTS listing ON objects(tenant,domain,collection,updated,id);
 CREATE INDEX IF NOT EXISTS assignments ON objects(tenant,domain,collection,owner,state,id);
 CREATE TABLE IF NOT EXISTS versions (

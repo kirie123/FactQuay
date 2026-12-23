@@ -82,6 +82,9 @@ func (q *request) route(r *http.Request) M {
 		check(rows.Err())
 		return M{"items": items, "next_cursor": cursor}
 	}
+	if len(p) > 1 && (p[1] == "observations" || p[1] == "proposals" || p[1] == "claims") {
+		return q.workflow(r, p)
+	}
 	if len(p) >= 3 && p[1] == "records" {
 		if len(p) == 3 && r.Method == "GET" {
 			v := q.get(p[2], false)
@@ -97,7 +100,7 @@ func (q *request) route(r *http.Request) M {
 		}
 		q.allow("sales", "manager")
 		v := q.get(p[2], true)
-		require(v.Collection == "candidates" || v.Collection == "opportunities")
+		require(v.State == "open" && (v.Collection == "candidates" || v.Collection == "opportunities"))
 		if fmt.Sprint(in["revision"]) != fmt.Sprint(v.Revision) {
 			fail(409, "VERSION_CONFLICT")
 		}
