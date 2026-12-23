@@ -57,6 +57,8 @@ func (q *request) route(r *http.Request) M {
 		return M{"tenant": q.tenant, "domain": q.domain, "actor": q.actor, "role": q.role}
 	}
 	switch p[1] {
+	case "snapshots", "subscriptions", "changes", "actions":
+		return q.syncAPI(r, p)
 	case "watches", "leases", "ingest-batches", "extractions":
 		return q.scan(r, p)
 	}

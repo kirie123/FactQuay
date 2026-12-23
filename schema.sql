@@ -58,10 +58,26 @@ CREATE TABLE IF NOT EXISTS extracts(
  FOREIGN KEY(tenant,domain,watch_id) REFERENCES watches
 );
 CREATE INDEX IF NOT EXISTS ready_work ON extracts(tenant,domain,watch_id,state,created);
+CREATE TABLE IF NOT EXISTS subscriptions(
+ tenant text NOT NULL,domain text NOT NULL,id text NOT NULL,
+ actor text NOT NULL, collection text NOT NULL, position bigint NOT NULL, policy bigint NOT NULL,
+ page_token text, page_end bigint, previous_token text, snapshot_cursor text NOT NULL DEFAULT '',
+ snapshot_ready boolean NOT NULL DEFAULT false, created timestamptz DEFAULT clock_timestamp(),
+ PRIMARY KEY(tenant,domain,id)
+);
+CREATE TABLE IF NOT EXISTS manifests(
+ tenant text NOT NULL, domain text NOT NULL,subscription text NOT NULL,id text NOT NULL, revision bigint NOT NULL,
+ PRIMARY KEY(tenant,domain,subscription,id),
+ FOREIGN KEY(tenant,domain,subscription) REFERENCES subscriptions ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS actions(
+ tenant text NOT NULL,domain text NOT NULL,id text NOT NULL,actor text NOT NULL,result jsonb NOT NULL,
+ PRIMARY KEY(tenant,domain,actor,id)
+);
 DO $$
 DECLARE tab text;
 BEGIN
- FOREACH tab IN ARRAY ARRAY['watches','extracts','objects','versions','events','receipts','audit'] LOOP
+ FOREACH tab IN ARRAY ARRAY['subscriptions','manifests','actions','watches','extracts','objects','versions','events','receipts','audit'] LOOP
  EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',tab);
  EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',tab);
  EXECUTE format('DROP POLICY IF EXISTS scope ON %I',tab);

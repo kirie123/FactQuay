@@ -196,6 +196,37 @@ func TestRecords(t *testing.T) {
 			call(agent, "GET", "watches/W1"+suffix, "", "", 200)
 		}
 	})
+	t.Run("snapshot replay and ack", func(t *testing.T) {
+		token := issue(b, "sync", "consumer")
+		producer := issue(b, "sync", "analyst")
+		add := func() {
+			call(producer, "POST", "observations", uid(), `{"source_version_id":"e","excerpt":"sample"}`, 202)
+		}
+		add()
+		snap := call(token, "POST", "snapshots", uid(), `{"collection":"observations"}`, 200)
+		sub := snap.str("snapshot_id")
+		add()
+		page := call(token, "GET", "snapshots/"+sub+"/pages", "", "", 200)
+		if len(page["items"].([]any)) != 1 {
+			t.Error("snapshot drift")
+		}
+		pull := func() M { return call(token, "GET", "changes?subscription="+sub, "", "", 200) }
+		events := pull()
+		if len(events["events"].([]any)) != 1 || pull().str("page_receipt") != events.str("page_receipt") {
+			t.Fatal("bad event replay")
+		}
+		ack := "subscriptions/" + sub + "/acks"
+		call(token, "POST", ack, uid(), `{"page_receipt":"x"}`, 409)
+		for i := 0; i < 2; i++ {
+			call(token, "POST", ack, uid(), `{"page_receipt":"`+events.str("page_receipt")+`"}`, 200)
+		}
+		if len(pull()["events"].([]any)) != 0 {
+			t.Fatal("ack not persisted")
+		}
+		call(token, "POST", "actions/test/receipts", uid(), `{"external_id":"task1"}`, 200)
+		call(token, "POST", "actions/test/receipts", uid(), `{"external_id":"task2"}`, 409)
+		call(token, "GET", "actions/test", "", "", 200)
+	})
 	path := "records/" + id
 	call("bad", "GET", "context", "", "", 401)
 	call(x, "GET", path, "", "", 200)

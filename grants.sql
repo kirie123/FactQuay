@@ -5,3 +5,4 @@ GRANT UPDATE(policy) ON tenants TO fq_runtime;
 GRANT INSERT ON audit,objects,events,versions,receipts TO fq_runtime;
 GRANT UPDATE ON objects,receipts TO fq_runtime;
 GRANT SELECT,INSERT,UPDATE ON watches,extracts TO fq_runtime;
+GRANT SELECT,INSERT,UPDATE ON subscriptions,manifests,actions TO fq_runtime;

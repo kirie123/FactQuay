@@ -18,6 +18,12 @@ import (
 type endpoint struct{ cli, tool, method, path, description string }
 
 var endpoints = []endpoint{
+	{"snapshots open", "", "POST", "snapshots", ""},
+	{"snapshots read", "", "GET", "snapshots/{id}/pages", ""},
+	{"changes pull", "", "GET", "changes", ""},
+	{"changes ack", "", "POST", "subscriptions/{id}/acks", ""},
+	{"actions get", "", "GET", "actions/{id}", ""},
+	{"actions report", "", "POST", "actions/{id}/receipts", ""},
 	{"watches get", "fq_watch", "GET", "watches/{id}", "Read approved source state"},
 	{"watches health", "fq_health", "GET", "watches/{id}/health", "Read backlog and coverage"},
 	{"watches digest", "fq_digest", "GET", "watches/{id}/digest", "List recent observations"},
@@ -72,6 +78,15 @@ func (c client) invoke(ctx context.Context, e endpoint, id, key string, in M) (M
 	req, err := http.NewRequestWithContext(ctx, e.method, addr, bytes.NewReader(raw))
 	if err != nil {
 		return invalid, 400
+	}
+	if e.method == "GET" {
+		params := req.URL.Query()
+		for _, key := range []string{"cursor", "subscription"} {
+			if in.str(key) != "" {
+				params.Set(key, in.str(key))
+			}
+		}
+		req.URL.RawQuery = params.Encode()
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Content-Type", "application/json")
@@ -210,6 +225,8 @@ func cli(args []string) int {
 					return 2
 				}
 				f[k] = val
+			case "--subscription":
+				body["subscription"] = v
 			case "--cursor":
 				body["cursor"] = v
 			default:
