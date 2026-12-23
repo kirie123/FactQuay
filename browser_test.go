@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func testBrowser(t *testing.T, url, token string) {
+func testBrowser(t *testing.T, url, token, analyst, sales string) {
 	if os.Getenv("FQ_BROWSER_TEST") != "1" {
 		t.Skip("set FQ_BROWSER_TEST=1 to enable")
 	}
@@ -15,7 +15,7 @@ func testBrowser(t *testing.T, url, token string) {
 	check(e)
 	resp.Body.Close()
 	cmd := exec.Command("node", "tests/browser.cjs")
-	cmd.Env = []string{"FQ_URL=" + url, "FQ_TOKEN=" + token}
+	cmd.Env = []string{"FQ_URL=" + url, "FQ_TOKEN=" + token, "FQ_ANALYST=" + analyst, "FQ_SALES=" + sales}
 	for _, name := range []string{"Path", "PATH", "TEMP", "TMP", "SystemRoot", "LOCALAPPDATA", "USERPROFILE", "FQ_BROWSER"} {
 		if val := os.Getenv(name); val != "" {
 			cmd.Env = append(cmd.Env, name+"="+val)

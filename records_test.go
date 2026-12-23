@@ -327,7 +327,7 @@ func TestRecords(t *testing.T) {
 		user := issue(b, "browser", "analyst")
 		mgr := issue(b, "browser", "manager")
 		call(user, "POST", "proposals", uid(), `{"kind":"hypothesis.create","values":{"title":"<script>invalid()</script>"},"inference":"human check"}`, 202)
-		testBrowser(t, ts.URL, mgr)
+		testBrowser(t, ts.URL, mgr, user, issue(b, "browser", "sales"))
 	})
 	t.Run("jobs", func(t *testing.T) {
 		mgr := issue(b, "files", "manager")

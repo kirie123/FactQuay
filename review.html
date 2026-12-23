@@ -3,6 +3,7 @@
 <title>FactQuay · 工作台</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f4f5f1;color:#202d2c;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}header{display:flex;align-items:center;gap:20px;padding:16px 4vw;background:#142f30;color:white}header strong{font-size:21px;letter-spacing:.3px}small{font-size:13px;color:#60716d}header small{color:#abcbc0}#logout{margin-left:auto}button,input,select{font:inherit;padding:8px 14px;border-radius:7px;border:1px solid #d2dbd6;background:white;color:#244642}button{cursor:pointer}button:hover,button:focus-visible{outline:2px solid #63a993}.primary{background:#116555;color:white;border-color:#116555}main{max-width:1320px;margin:auto;padding:3vw 4vw}#login{max-width:490px;margin:10vh auto;padding:32px}input{min-width:0;width:100%}form{display:grid;gap:14px}article,form,aside{border:1px solid #dee3dc;background:white;border-radius:12px;padding:22px}h1,h2,p{margin:0 0 12px}h2{font-size:19px}nav,.actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px}.grid{display:grid;grid-template-columns:minmax(260px,36%) 1fr;gap:18px}.row{display:block;text-align:left;width:100%;border:0;border-radius:0;border-bottom:1px solid #e8ece9;padding:14px 8px;overflow-wrap:anywhere}.row small{display:block}article,aside{min-width:0}pre{padding:16px;background:#f3f7f5;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.65 monospace}#status{color:#8b3c24;overflow-wrap:anywhere}#detail input{margin-bottom:12px}[hidden]{display:none!important}@media(max-width:760px){.grid{grid-template-columns:1fr}header{flex-wrap:wrap}}
+dt{font-size:13px;color:#576c65}dd{margin:0 0 12px;white-space:pre-wrap;overflow-wrap:anywhere}dl{border-left:2px solid #c5d9c9;padding:0 14px}form{margin-bottom:16px}nav{align-items:center}article h2{margin-top:12px}#tabs select{max-width:145px}
 </style>
 <header><strong>FactQuay</strong><small>事实港　/　工作台</small><span id="identity"></span><button hidden id="logout">退出</button></header>
 <main>
@@ -21,6 +22,45 @@ async function api(path,body,key){
  if(res.status===401){$('work').hidden=true;$('login').hidden=false;token='';$('detail').replaceChildren();$('list').replaceChildren()}
  const obj=await res.json();if(!res.ok)throw Error((obj.code||res.status)+' · 请刷新后核对');return obj
 }
+const labels={observations:'观察',candidates:'候选',opportunities:'商机',activities:'跟进',companies:'企业',contacts:'联系人',payments:'回款',hypotheses:'产品假设',proposals:'提案',suggestions:'外部建议',exceptions:'异常'}
+const fields={title:'标题',next_action:'下一步',next_action_at:'预计时间',inference:'判断',counterevidence:'反证',excerpt:'原文摘录',locator:'原文位置',owner_id:'负责人',source_version_id:'来源版本',kind:'动作',watch_id:'观察主题',reason:'理由',note:'跟进内容',stage:'阶段',currency:'币种',amount:'金额',evidence:'证据记录',expires_at:'有效期',parent:'关联记录'}
+function describe(data){
+ const box=el('dl','')
+ for(const [name,value] of Object.entries(data||{})){
+ if(value===null||value==='')continue
+ if(typeof value==='object'){box.append(describe(value));continue}
+ box.append(el('dt',fields[name]||name),el('dd',String(value)))
+ }
+ return box
+}
+function editor(parent,title,names,save){
+ const form=el('form','')
+ form.append(el('h2',title))
+ const inputs={}
+ for(const name of names){
+ const label=el('label',fields[name]||name)
+ const i=el('input','');i.name=name;i.required=true
+ if(name==='next_action_at')i.type='datetime-local'
+ inputs[name]=i;label.append(i);form.append(label)
+ }
+ let key=crypto.randomUUID()
+ form.oninput=()=>key=crypto.randomUUID()
+ const submit=el('button','提交','primary');form.append(submit)
+ form.onsubmit=e=>{e.preventDefault();run(async()=>{
+ const values=Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,k==='next_action_at'?new Date(i.value).toISOString():i.value.trim()]))
+ submit.disabled=true
+ try{await save(values,key)}finally{submit.disabled=false}
+ })}
+ parent.append(form)
+}
+function createObservation(){
+ ++view
+ const d=$('detail');d.replaceChildren()
+ editor(d,'添加待核观察',['source_version_id','locator','excerpt'],async(body,key)=>{
+ await api('observations',body,key)
+ await load('collection:observations','观察')
+ })
+}
 $('logout').onclick=()=>location.reload()
 $('login').onsubmit=e=>{e.preventDefault();run(async()=>{
  token=$('token').value;$('token').value=''
@@ -32,25 +72,30 @@ $('login').onsubmit=e=>{e.preventDefault();run(async()=>{
  if(key==='review'&&!['engineer','manager'].includes(who.role)||key==='handover'&&who.role!=='manager')continue
  nav.append(button(name,()=>load(key,name)))
  }
+ const menu=el('select','');menu.append(new Option('浏览数据',''))
+ for(const [k,v] of Object.entries(labels))menu.append(new Option(v,k))
+ menu.onchange=()=>{if(menu.value)run(()=>load('collection:'+menu.value,labels[menu.value]))}
+ nav.append(menu,button('新增观察',createObservation,'primary'))
  await load('unassigned','待认领')
 })}
-async function load(key,name){
+async function load(key,name,cursor=''){
  const current=++view;queue=key;$('heading').textContent=name;$('list').replaceChildren();$('detail').textContent='选择左侧记录查看详情。'
- const data=await api('queues/'+key)
+ const data=key.startsWith('collection:')?await api('records/search',{collection:key.slice(11),cursor}):await api('queues/'+key+'?cursor='+encodeURIComponent(cursor))
  if(current!==view)return
  const list=$('list')
  if(!data.items.length)list.append(el('small','暂无待处理记录'))
  for(const item of data.items){
  const b=button(item.title||item.id,()=>show(item.id),'row')
- b.append(el('small',item.collection+' · v'+item.revision));list.append(b)
+ b.append(el('small',(labels[item.collection]||item.collection)+' · v'+item.revision));list.append(b)
  }
- if(data.truncated)list.append(el('small','仅显示前 20 条'))
+ if(cursor)list.append(button('回到首页',()=>load(key,name)))
+ if(data.truncated)list.append(button('下一页',()=>load(key,name,data.next_cursor)))
 }
 async function show(id){
  const current=++view;const v=(await api('records/'+id)).record
  if(view!==current)return
  const d=$('detail')
- d.replaceChildren(el('h2',v.data.title||v.collection),el('small',v.id+' · v'+v.revision+' · '+v.state),el('pre',JSON.stringify(v.data,null,2)))
+ d.replaceChildren(el('h2',v.data.title||v.collection),el('small',v.id+' · v'+v.revision+' · '+v.state),describe(v.data))
  const actions=el('div','','actions');d.append(actions)
  const refresh=()=>load(queue,$('heading').textContent)
  const submit=(path,body)=>async()=>{if(path.endsWith('/decisions')){
@@ -58,13 +103,13 @@ async function show(id){
  body.confirmation=challenge.confirmation
  }
  if(!confirm('确认本次操作？'))return;await api(path,body);await refresh()}
- if(queue==='unassigned'&&['sales','manager'].includes(who.role))actions.append(button('认领',submit('records/'+id+'/assignments',{revision:v.revision}),'primary'))
+ if(v.collection==='candidates'&&!v.owner&&v.state==='open'&&['sales','manager'].includes(who.role))actions.append(button('认领',submit('records/'+id+'/assignments',{revision:v.revision}),'primary'))
  if(v.collection==='proposals'&&v.state==='pending_review'&&who.role==='manager'){
  if(v.data.parent){
  const before=await api('records/'+v.data.parent)
  const evidence=v.data.evidence?await api('claims/'+v.data.evidence+'/evidence'):{}
  if(current!==view)return
- d.append(el('h2','当前记录与依据'),el('pre',JSON.stringify([before.record,evidence.evidence],null,2)))
+ d.append(el('h2','当前记录与依据'),describe(before.record.data),describe(evidence.evidence?.data))
  }
  const reason=el('input','');reason.placeholder='决定理由';d.append(reason,actions)
  for(const [value,label] of Object.entries({approved:'批准',needs_evidence:'退回补证',rejected:'拒绝'}))actions.append(button(label,()=>submit('proposals/'+id+'/decisions',{proposal_revision:v.revision,decision:value,reason:reason.value})(),value==='approved'?'primary':''))
@@ -74,5 +119,23 @@ async function show(id){
  const i=el('input','');i.placeholder=label;inputs[k]=i;d.append(i)}
  d.append(button('核实并登记',()=>submit('observations/'+id+'/reviews',{revision:v.revision,...Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,i.value]))})(),'primary'))
  }
+ if(v.state==='open'&&['candidates','opportunities'].includes(v.collection)){
+ if(['sales','manager','engineer'].includes(who.role))editor(d,'追加跟进',['note'],async(body,key)=>{
+ await api('records/'+v.id+'/activities',body,key);await show(v.id)
+ })
+ if(v.collection==='candidates'&&v.owner&&['manager','sales','analyst'].includes(who.role))editor(d,'申请转为商机',['title','next_action','next_action_at','inference','counterevidence'],async(values,key)=>{
+ const {inference,counterevidence,...rest}=values
+ const proposal={kind:'candidate.convert',target:{id:v.id,revision:v.revision},values:{...rest,owner_id:v.owner},inference,counterevidence}
+ await api('proposals/preview',proposal)
+ const result=await api('proposals',proposal,key);await show(result.proposal_id)
+ })
+ if(who.role==='manager')editor(d,'移交责任',['owner_id'],async(values,key)=>{
+ await api('records/'+id+'/transfers',{previous_owner:v.owner,revision:v.revision,owner:values.owner_id},key);await show(id)
+ })
+ }
+ const related=await api('records/'+id+'/edges')
+ if(view!==current)return
+ if(related.items.length)d.append(el('h2','关联与跟进'))
+ for(const item of related.items)d.append(button((labels[item.collection]||item.collection)+' · '+(item.title||item.id),()=>show(item.id),'row'))
 }
 </script></html>
