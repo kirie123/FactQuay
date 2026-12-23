@@ -1,0 +1,7 @@
+.local/
+.env*
+*.exe
+*.test
+coverage.*
+*.log
+dist/

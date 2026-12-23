@@ -1,0 +1,54 @@
+-- Apply with the deployment account in a dedicated database.
+BEGIN;
+CREATE TABLE IF NOT EXISTS tenants (
+ id text PRIMARY KEY, policy bigint NOT NULL DEFAULT 1,
+ head bigint NOT NULL DEFAULT 0, personal boolean NOT NULL DEFAULT false
+);
+CREATE TABLE IF NOT EXISTS stream_heads(id text PRIMARY KEY REFERENCES tenants, head bigint NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS identities (
+ digest bytea PRIMARY KEY, tenant text NOT NULL REFERENCES tenants,
+ actor text NOT NULL, domain text NOT NULL, kind text NOT NULL,
+ expires timestamptz NOT NULL, revoked boolean NOT NULL DEFAULT false,
+ UNIQUE(tenant,domain,actor)
+);
+CREATE TABLE IF NOT EXISTS objects (
+ tenant text NOT NULL, domain text NOT NULL, id text NOT NULL,
+ collection text NOT NULL, revision bigint NOT NULL DEFAULT 1,
+ owner text NOT NULL DEFAULT '', state text NOT NULL DEFAULT 'open',
+ data jsonb NOT NULL CHECK(jsonb_typeof(data)='object'),
+ updated timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(tenant,domain,id)
+);
+CREATE INDEX IF NOT EXISTS listing ON objects(tenant,domain,collection,updated,id);
+CREATE INDEX IF NOT EXISTS assignments ON objects(tenant,domain,collection,owner,state,id);
+CREATE TABLE IF NOT EXISTS versions (
+ tenant text NOT NULL, domain text NOT NULL, id text NOT NULL, revision bigint NOT NULL,
+ body jsonb NOT NULL, PRIMARY KEY(tenant,domain,id,revision),
+ FOREIGN KEY(tenant,domain,id) REFERENCES objects
+);
+CREATE TABLE IF NOT EXISTS events (
+ tenant text NOT NULL, domain text NOT NULL, pos bigint NOT NULL, event_id uuid NOT NULL DEFAULT gen_random_uuid(),
+ id text NOT NULL, revision bigint NOT NULL, kind text NOT NULL, created timestamptz DEFAULT now(),
+ PRIMARY KEY(tenant,pos), FOREIGN KEY(tenant,domain,id,revision) REFERENCES versions
+);
+CREATE TABLE IF NOT EXISTS receipts (
+ tenant text NOT NULL, domain text NOT NULL, actor text NOT NULL, op text NOT NULL,
+ key text NOT NULL, digest bytea NOT NULL, id uuid NOT NULL DEFAULT gen_random_uuid(),
+ response jsonb, status int, created timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(tenant,domain,actor,op,key), UNIQUE(tenant,domain,id)
+);
+CREATE TABLE IF NOT EXISTS audit (
+ tenant text NOT NULL, domain text NOT NULL, actor text NOT NULL, op text NOT NULL,
+ request_id text NOT NULL, status int NOT NULL, created timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+DO $$
+DECLARE tab text;
+BEGIN
+ FOREACH tab IN ARRAY ARRAY['objects','versions','events','receipts','audit'] LOOP
+ EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY',tab);
+ EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY',tab);
+ EXECUTE format('DROP POLICY IF EXISTS scope ON %I',tab);
+ EXECUTE format('CREATE POLICY scope ON %I USING (tenant=current_setting(''fq.tenant'',true) AND domain=current_setting(''fq.domain'',true))',tab);
+ END LOOP;
+END $$;
+COMMIT;

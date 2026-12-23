@@ -1,0 +1,200 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+//go:embed schema.sql
+var schema string
+
+type M map[string]any
+
+func (m M) str(k string) string { v, _ := m[k].(string); return v }
+func uid() string               { return rand.Text() }
+func hash(s string) []byte      { v := sha256.Sum256([]byte(s)); return v[:] }
+
+type fault struct {
+	status int
+	code   string
+}
+
+func fail(n int, s string) { panic(fault{n, s}) }
+func check(err error) {
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			fail(404, "NOT_FOUND")
+		}
+		panic(err)
+	}
+}
+func require(b bool) {
+	if !b {
+		fail(422, "INVALID_INPUT")
+	}
+}
+
+type request struct {
+	context.Context
+	tx                                        pgx.Tx
+	tenant, domain, actor, role, op, key, rid string
+	input                                     M
+	status                                    int
+}
+
+func (q *request) allow(roles ...string) {
+	for _, v := range roles {
+		if v == q.role {
+			return
+		}
+	}
+	fail(403, "FORBIDDEN")
+}
+func (q *request) row(s string, a ...any) pgx.Row { return q.tx.QueryRow(q, s, a...) }
+func (q *request) exec(s string, a ...any)        { _, err := q.tx.Exec(q, s, a...); check(err) }
+func send(w http.ResponseWriter, status int, m M) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(m)
+}
+
+type service struct {
+	db    *pgxpool.Pool
+	slots chan struct{}
+}
+
+func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	rid := uid()
+	defer func() {
+		if p := recover(); p != nil {
+			f, ok := p.(fault)
+			if !ok {
+				log.Printf("request %s failed %T", rid, p)
+				f = fault{503, "UNAVAILABLE"}
+			}
+			send(w, f.status, M{"code": f.code, "request_id": rid})
+		}
+	}()
+	select {
+	case s.slots <- struct{}{}:
+		defer func() { <-s.slots }()
+	default:
+		w.Header().Set("Retry-After", "1")
+		fail(503, "UNAVAILABLE")
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	auth := r.Header.Get("Authorization")
+	if !strings.HasPrefix(auth, "Bearer ") {
+		fail(401, "UNAUTHENTICATED")
+	}
+	q := &request{Context: ctx, rid: rid, status: 200, input: M{}, op: r.Method + " " + r.URL.Path, key: r.Header.Get("Idempotency-Key")}
+	limit := int64(256 << 10)
+	if r.URL.Path == "/v1/ingest-batches" {
+		limit = 1 << 20
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err != nil {
+		fail(413, "PAYLOAD_TOO_LARGE")
+	}
+	if len(body) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.UseNumber()
+		require(dec.Decode(&q.input) == nil && q.input != nil && dec.Decode(new(any)) == io.EOF)
+	}
+	tx, err := s.db.Begin(ctx)
+	check(err)
+	q.tx = tx
+	defer tx.Rollback(context.Background())
+	q.exec("SET LOCAL lock_timeout='250ms'; SET LOCAL statement_timeout='2s'")
+	digest := hash(auth[7:])
+	if err = q.row("select tenant from identities where digest=$1", digest).Scan(&q.tenant); errors.Is(err, pgx.ErrNoRows) {
+		fail(401, "UNAUTHENTICATED")
+	}
+	check(err)
+	q.exec("select policy from tenants where id=$1 for share", q.tenant)
+	err = q.row("select domain,actor,kind from identities where digest=$1 and tenant=$2 and not revoked and expires>clock_timestamp()", digest, q.tenant).Scan(&q.domain, &q.actor, &q.role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(401, "UNAUTHENTICATED")
+	}
+	check(err)
+	q.exec("select set_config('fq.tenant',$1,true),set_config('fq.domain',$2,true)", q.tenant, q.domain)
+	write := r.Method != "GET" && q.op != "POST /v1/records/search" && q.op != "POST /v1/proposals/preview"
+	var out M
+	var receipt string
+	if write {
+		require(len(q.key) > 0 && len(q.key) <= 128)
+		raw, err := json.Marshal(q.input)
+		check(err)
+		h := hash(string(raw))
+		q.exec("insert into receipts(tenant,domain,actor,op,key,digest) values($1,$2,$3,$4,$5,$6) on conflict do nothing", q.tenant, q.domain, q.actor, q.op, q.key, h)
+		var prior []byte
+		check(q.row("select id::text,digest,response,coalesce(status,200) from receipts where actor=$1 and op=$2 and key=$3 for update", q.actor, q.op, q.key).Scan(&receipt, &prior, &out, &q.status))
+		if !bytes.Equal(prior, h) {
+			fail(409, "KEY_REUSED")
+		}
+	}
+	if out == nil {
+		out = q.route(r)
+		if write {
+			out["receipt_id"] = receipt
+			q.exec("update receipts set response=$1,status=$2 where id=$3", out, q.status, receipt)
+		}
+	}
+	q.exec("insert into audit(tenant,domain,actor,op,request_id,status) values($1,$2,$3,$4,$5,$6)", q.tenant, q.domain, q.actor, q.op, rid, q.status)
+	check(tx.Commit(ctx))
+	send(w, q.status, out)
+}
+
+func main() {
+	ctx := context.Background()
+	db, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		log.Fatal("invalid DATABASE_URL")
+	}
+	defer db.Close()
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "migrate":
+			_, err = db.Exec(ctx, schema)
+			check(err)
+		case "issue":
+			if len(os.Args) != 6 {
+				log.Fatal("issue TENANT DOMAIN ACTOR ROLE")
+			}
+			t, d, a, k := os.Args[2], os.Args[3], os.Args[4], os.Args[5]
+			token := uid()
+			_, err = db.Exec(ctx, "insert into tenants(id) values($1) on conflict do nothing", t)
+			check(err)
+			_, err = db.Exec(ctx, "insert into identities values($1,$2,$3,$4,$5,now()+interval '24 hours',false)", hash(token), t, a, d, k)
+			check(err)
+			fmt.Println(token)
+		default:
+			log.Fatal("unknown command")
+		}
+		return
+	}
+	var elevated bool
+	check(db.QueryRow(ctx, "select rolsuper or rolbypassrls from pg_roles where rolname=current_user").Scan(&elevated))
+	if elevated {
+		log.Fatal("runtime must not bypass RLS")
+	}
+	srv := http.Server{Addr: "127.0.0.1:8077", Handler: &service{db, make(chan struct{}, 32)}, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 6 * time.Second, IdleTimeout: 30 * time.Second}
+	log.Fatal(srv.ListenAndServe())
+}
