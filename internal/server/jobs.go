@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"encoding/json"
@@ -13,7 +13,7 @@ func (q *request) jobs(r *http.Request, p []string) M {
 	var policy int64
 	check(q.row("select policy from tenants where id=$1", q.tenant).Scan(&policy))
 	if q.op == "POST /v1/jobs" {
-		kind, c := in.str("kind"), in.str("collection")
+		kind, c := in.Str("kind"), in.Str("collection")
 		_, ok := collections[c]
 		require(ok && (kind == "export" || kind == "import" && c == "observations"))
 		q.exec("select pg_advisory_xact_lock(hashtextextended($1,0))", q.tenant+" jobs")
@@ -75,7 +75,7 @@ func (q *request) jobs(r *http.Request, p []string) M {
 		require(ok && len(items) > 0 && len(items) <= 100)
 		for _, v := range items {
 			item := object(v)
-			require(len(item.str("excerpt")) > 0 && len(item.str("excerpt")) <= 4096 && item.str("source_version_id") != "")
+			require(len(item.Str("excerpt")) > 0 && len(item.Str("excerpt")) <= 4096 && item.Str("source_version_id") != "")
 			for k := range item {
 				require(k == "source_version_id" || k == "locator" || k == "watch_id" || k == "excerpt")
 			}
@@ -136,6 +136,7 @@ func (q *request) jobs(r *http.Request, p []string) M {
 	}
 	return M{"status": state, "job_id": id}
 }
+
 func (q *request) storePart(id string, part int, size int64, items []any) {
 	raw, e := json.Marshal(items)
 	check(e)

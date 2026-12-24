@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"net/http"
@@ -14,7 +14,7 @@ func testBrowser(t *testing.T, url, token, analyst, sales string) {
 	resp, e := http.Get(url)
 	check(e)
 	resp.Body.Close()
-	cmd := exec.Command("node", "tests/browser.cjs")
+	cmd := exec.Command("node", "../../tests/browser.cjs")
 	cmd.Env = []string{"FQ_URL=" + url, "FQ_TOKEN=" + token, "FQ_ANALYST=" + analyst, "FQ_SALES=" + sales}
 	for _, name := range []string{"Path", "PATH", "TEMP", "TMP", "SystemRoot", "LOCALAPPDATA", "USERPROFILE", "FQ_BROWSER"} {
 		if val := os.Getenv(name); val != "" {

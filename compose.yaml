@@ -23,9 +23,9 @@ services:
       PGPASSWORD: ${FQ_DB_ADMIN}
       FQ_DB_APP: ${FQ_DB_APP:?Set FQ_DB_APP}
     volumes:
-      - ./schema.sql:/setup/schema.sql:ro
-      - ./grants.sql:/setup/grants.sql:ro
-      - ./deploy/roles.sql:/setup/roles.sql:ro
+      - ./internal/postgres/schema.sql:/setup/schema.sql:ro
+      - ./internal/postgres/grants.sql:/setup/grants.sql:ro
+      - ./deploy/postgres/roles.sql:/setup/roles.sql:ro
     command: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-f", "/setup/schema.sql", "-f", "/setup/roles.sql", "-f", "/setup/grants.sql"]
   app:
     image: factquay:local

@@ -1,4 +1,4 @@
-package main
+package client
 
 import (
 	"context"
@@ -6,37 +6,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"strings"
 	"testing"
 )
-
-// Run against a fresh database and the full integration suite only.
-func verifyAuditRoutes(t *testing.T, ops []string) {
-	t.Helper()
-	patterns := map[string]bool{"POST /v1/proposals/{id}/confirmations": true, "POST /v1/proposals/{id}/decisions": true}
-	for _, e := range endpoints {
-		path := "/v1/" + e.path
-		if strings.HasPrefix(e.path, "admin/") {
-			path = "/" + e.path
-		}
-		patterns[e.method+" "+path] = true
-	}
-	t.Logf("checking %d distinct API routes against committed requests", len(patterns))
-	for pattern := range patterns {
-		match := regexp.MustCompile("^" + strings.ReplaceAll(pattern, "{id}", "[^/]+") + "$")
-		found := false
-		for _, op := range ops {
-			if match.MatchString(op) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Error("no successful audited request for", pattern)
-		}
-	}
-}
 
 func TestInputBoundaries(t *testing.T) {
 	for _, raw := range []string{"null", "{}{}", "[]", "{", "{} ", ""} {
@@ -58,7 +30,7 @@ func TestInputBoundaries(t *testing.T) {
 	}
 	t.Setenv("FQ_TOKEN", "test")
 	for _, s := range []string{"records find x --limit bad", "whoami x", "records find x --limit 0", "jobs advance ../foo"} {
-		if cli(strings.Fields(s)) != 2 {
+		if CLI(strings.Fields(s)) != 2 {
 			t.Fatal("invalid argument accepted", s)
 		}
 	}
@@ -93,16 +65,41 @@ func TestEndpointTransport(t *testing.T) {
 				fmt.Fprint(w, "{\"ok\":true}")
 			}))
 			defer srv.Close()
-			c := client{base: srv.URL, token: "test"}
+			c := Client{base: srv.URL, token: "test"}
 			if e.writes() {
-				if _, code := c.invoke(context.Background(), e, "R1", "", nil); code != 422 {
+				if _, code := c.Invoke(context.Background(), e, "R1", "", nil); code != 422 {
 					t.Fatal("missing key accepted")
 				}
 			}
-			out, code := c.invoke(context.Background(), e, "R1", "key", M{"cursor": "c+"})
+			out, code := c.Invoke(context.Background(), e, "R1", "key", M{"cursor": "c+"})
 			if code != 200 || out["ok"] != true {
 				t.Fatal(code, out)
 			}
 		})
+	}
+}
+
+func TestClientContracts(t *testing.T) {
+	seen := map[string]bool{}
+	for _, e := range endpoints {
+		if seen[e.cli] {
+			t.Fatal("duplicate command", e.cli)
+		}
+		seen[e.cli] = true
+		if e.tool != "" {
+			if seen[e.tool] {
+				t.Fatal("duplicate tool", e.tool)
+			}
+			seen[e.tool] = true
+			if e.writes() && e.tool != "fq_observe" && e.tool != "fq_propose" {
+				t.Fatal("unexpected machine write", e)
+			}
+		}
+		if strings.Contains(e.path, "{id}") {
+			_, status := (Client{}).Invoke(context.Background(), e, "../admin", "test", M{})
+			if status != 422 {
+				t.Fatalf("bad identifier allowed: %s", e.cli)
+			}
+		}
 	}
 }

@@ -1,15 +1,17 @@
-package main
+package server
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/jackc/pgx/v5"
 	"net/http"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func object(x any) M { v, ok := x.(map[string]any); require(ok); return M(v) }
+
 func equalRevision(x any, rev int) {
 	if fmt.Sprint(x) != fmt.Sprint(rev) {
 		fail(409, "VERSION_CONFLICT")
@@ -21,13 +23,13 @@ func (q *request) workflow(r *http.Request, p []string) M {
 	switch q.op {
 	case "POST /v1/observations":
 		q.allow("sales", "engineer", "analyst", "manager")
-		require(in.str("source_version_id") != "" && in.str("excerpt") != "" && len(in.str("excerpt")) <= 4096)
-		q.save(record{Collection: "observations", Owner: q.actor, State: "pending_review", Data: M{"source_version_id": in.str("source_version_id"), "locator": in.str("locator"), "excerpt": in.str("excerpt"), "watch_id": in.str("watch_id")}}, "observation.submitted")
+		require(in.Str("source_version_id") != "" && in.Str("excerpt") != "" && len(in.Str("excerpt")) <= 4096)
+		q.save(record{Collection: "observations", Owner: q.actor, State: "pending_review", Data: M{"source_version_id": in.Str("source_version_id"), "locator": in.Str("locator"), "excerpt": in.Str("excerpt"), "watch_id": in.Str("watch_id")}}, "observation.submitted")
 		q.status = 202
 		return M{"status": "accepted", "next_action": "read_authorized_queue"}
 	case "POST /v1/proposals/preview", "POST /v1/proposals":
 		q.allow("sales", "manager", "analyst")
-		kind := in.str("kind")
+		kind := in.Str("kind")
 		if q.externalCRM {
 			switch kind {
 			case "candidate.convert", "opportunity.advance", "payment.record", "company.create", "contact.create":
@@ -35,7 +37,7 @@ func (q *request) workflow(r *http.Request, p []string) M {
 			}
 		}
 		values := object(in["values"])
-		require(values.str("title") != "")
+		require(values.Str("title") != "")
 		salesKind := kind == "company.create" || kind == "contact.create" || kind == "opportunity.advance" || kind == "payment.record"
 		template, templated := templates[kind]
 		if templated {
@@ -51,37 +53,37 @@ func (q *request) workflow(r *http.Request, p []string) M {
 				}
 			}
 		}
-		data := M{"kind": kind, "title": values.str("title"), "values": values, "inference": in.str("inference"), "counterevidence": in.str("counterevidence")}
+		data := M{"kind": kind, "title": values.Str("title"), "values": values, "inference": in.Str("inference"), "counterevidence": in.Str("counterevidence")}
 		switch kind {
 		case "company.create", "contact.create", "opportunity.advance", "payment.record":
 			q.salesProposal(kind, values, data)
 		case "candidate.convert", "candidate.reject", "candidate.suggest":
 			target := object(in["target"])
-			v := q.get(target.str("id"), false)
+			v := q.get(target.Str("id"), false)
 			require(v.Collection == "candidates" && v.State == "open")
 			equalRevision(target["revision"], v.Revision)
 			data["parent"] = v.ID
 			data["baseline"] = v.Revision
-			data["evidence"] = v.Data.str("observation")
+			data["evidence"] = v.Data.Str("observation")
 			require(data["evidence"] != "")
 			if supplied, ok := in["evidence"]; ok {
 				refs, ok := supplied.([]any)
 				require(ok && len(refs) == 1)
 				ref := object(refs[0])
-				obs := q.get(v.Data.str("observation"), false)
-				if ref.str("observation_id") != obs.ID || ref.str("source_version_id") != obs.Data.str("source_version_id") {
+				obs := q.get(v.Data.Str("observation"), false)
+				if ref.Str("observation_id") != obs.ID || ref.Str("source_version_id") != obs.Data.Str("source_version_id") {
 					fail(409, "STALE_EVIDENCE")
 				}
 			}
 			if kind == "candidate.convert" {
-				_, e := time.Parse(time.RFC3339, values.str("next_action_at"))
-				require(e == nil && values.str("owner_id") != "" && values.str("next_action") != "")
+				_, e := time.Parse(time.RFC3339, values.Str("next_action_at"))
+				require(e == nil && values.Str("owner_id") != "" && values.Str("next_action") != "")
 			}
 			if kind == "candidate.reject" {
-				require(values.str("reason") != "")
+				require(values.Str("reason") != "")
 			}
 		default:
-			require(templated && in.str("inference") != "")
+			require(templated && in.Str("inference") != "")
 		}
 		if q.op == "POST /v1/proposals/preview" {
 			return M{"changes": data, "requires": "manager"}
@@ -114,7 +116,7 @@ func (q *request) workflow(r *http.Request, p []string) M {
 			v := q.get(p[2], false)
 			require(v.Collection == "proposals")
 			equalRevision(in["proposal_revision"], v.Revision)
-			decision := in.str("decision")
+			decision := in.Str("decision")
 			require(decision == "approved" || decision == "rejected" || decision == "needs_evidence")
 			code := uid()
 			q.exec("insert into approvals select $1,$2,$3,$4,$5,$6,policy,$7,now()+interval '90 seconds' from tenants where id=$1", q.tenant, q.domain, q.actor, v.ID, v.Revision, decision, hash(code))
@@ -144,12 +146,13 @@ func (q *request) ensureCurrent(observation string) {
 		fail(409, "STALE_EVIDENCE")
 	}
 }
+
 func (q *request) reviewObservation(id string) M {
 	q.allow("manager", "engineer")
 	in := q.input
 	key := []string{}
 	for _, k := range []string{"issuer", "notice", "lot", "phase"} {
-		v := in.str(k)
+		v := in.Str(k)
 		require(v != "" && len(v) <= 128)
 		key = append(key, v)
 	}
@@ -161,23 +164,23 @@ func (q *request) reviewObservation(id string) M {
 	obs := q.get(id, true)
 	require(obs.Collection == "observations" && obs.State == "pending_review")
 	equalRevision(in["revision"], obs.Revision)
-	require(in.str("title") != "")
+	require(in.Str("title") != "")
 	var prev string
 	check(q.row("select coalesce((select id from objects where collection='candidates' and data->>'project'=$1),'')", project).Scan(&prev))
-	v := record{Collection: "candidates", Data: M{"project": project, "identity": M{"notice": key[1], "issuer": key[0], "lot": key[2], "phase": key[3]}, "title": in.str("title")}}
+	v := record{Collection: "candidates", Data: M{"project": project, "identity": M{"notice": key[1], "issuer": key[0], "lot": key[2], "phase": key[3]}, "title": in.Str("title")}}
 	update := prev == ""
 	if prev != "" {
 		v = q.get(prev, true)
-		update = in.str("replaces") == v.Data.str("observation")
-		if in.str("replaces") != "" && !update {
+		update = in.Str("replaces") == v.Data.Str("observation")
+		if in.Str("replaces") != "" && !update {
 			fail(409, "STALE_EVIDENCE")
 		}
 	}
 	if update {
 		v.Data["observation"] = obs.ID
-		v.Data["title"] = in.str("title")
+		v.Data["title"] = in.Str("title")
 		v = q.save(v, "candidate.evidence")
-		if id := v.Data.str("result"); id != "" {
+		if id := v.Data.Str("result"); id != "" {
 			target := q.get(id, true)
 			target.Data["needs_review"] = true
 			q.save(target, "evidence.changed")
@@ -194,11 +197,11 @@ func (q *request) decide(id string) M {
 	in := q.input
 	pre := q.get(id, false)
 	require(pre.Collection == "proposals")
-	if in.str("decision") == "approved" && pre.Data.str("evidence") != "" {
-		q.ensureCurrent(pre.Data.str("evidence"))
+	if in.Str("decision") == "approved" && pre.Data.Str("evidence") != "" {
+		q.ensureCurrent(pre.Data.Str("evidence"))
 	}
 	var source record
-	if parent := pre.Data.str("parent"); parent != "" {
+	if parent := pre.Data.Str("parent"); parent != "" {
 		source = q.get(parent, true)
 	}
 	prop := q.get(id, true)
@@ -206,13 +209,13 @@ func (q *request) decide(id string) M {
 		fail(409, "ALREADY_DECIDED")
 	}
 	equalRevision(in["proposal_revision"], prop.Revision)
-	selfAllowed := q.personal && (prop.Data.str("kind") == "hypothesis.create" || prop.Data.str("kind") == "candidate.convert" || prop.Data.str("kind") == "candidate.suggest")
-	if !selfAllowed && (prop.Owner == q.actor || prop.Data.str("sponsor") == q.actor) {
+	selfAllowed := q.personal && (prop.Data.Str("kind") == "hypothesis.create" || prop.Data.Str("kind") == "candidate.convert" || prop.Data.Str("kind") == "candidate.suggest")
+	if !selfAllowed && (prop.Owner == q.actor || prop.Data.Str("sponsor") == q.actor) {
 		fail(403, "FORBIDDEN")
 	}
-	decision := in.str("decision")
+	decision := in.Str("decision")
 	require(decision == "approved" || decision == "rejected" || decision == "needs_evidence")
-	tag, err := q.tx.Exec(q, "delete from approvals where actor=$1 and proposal=$2 and revision=$3 and decision=$4 and token=$5 and expires>clock_timestamp() and policy=(select policy from tenants where id=$6)", q.actor, prop.ID, prop.Revision, decision, hash(in.str("confirmation")), q.tenant)
+	tag, err := q.tx.Exec(q, "delete from approvals where actor=$1 and proposal=$2 and revision=$3 and decision=$4 and token=$5 and expires>clock_timestamp() and policy=(select policy from tenants where id=$6)", q.actor, prop.ID, prop.Revision, decision, hash(in.Str("confirmation")), q.tenant)
 	check(err)
 	if tag.RowsAffected() != 1 {
 		fail(403, "CONFIRMATION_REQUIRED")
@@ -223,13 +226,13 @@ func (q *request) decide(id string) M {
 		if !active {
 			fail(403, "FORBIDDEN")
 		}
-		expires, e := time.Parse(time.RFC3339, prop.Data.str("expires_at"))
+		expires, e := time.Parse(time.RFC3339, prop.Data.Str("expires_at"))
 		check(e)
 		if time.Now().After(expires) {
 			fail(409, "EXPIRED")
 		}
 		values := object(prop.Data["values"])
-		kind := prop.Data.str("kind")
+		kind := prop.Data.Str("kind")
 		if kind == "company.create" || kind == "contact.create" || kind == "opportunity.advance" || kind == "payment.record" {
 			q.applySales(kind, values, &source, &prop)
 		} else {
@@ -237,17 +240,17 @@ func (q *request) decide(id string) M {
 			if template, ok := templates[kind]; ok {
 				template.apply(&target, prop)
 			} else {
-				if source.Data.str("observation") != prop.Data.str("evidence") {
+				if source.Data.Str("observation") != prop.Data.Str("evidence") {
 					fail(409, "STALE_EVIDENCE")
 				}
 				equalRevision(prop.Data["baseline"], source.Revision)
 				require(source.State == "open")
 				target.Data["parent"] = source.ID
-				target.Data["project"] = source.Data.str("project")
+				target.Data["project"] = source.Data.Str("project")
 				switch kind {
 				case "candidate.convert":
 					target.Collection = "opportunities"
-					target.Owner = values.str("owner_id")
+					target.Owner = values.Str("owner_id")
 					var ok bool
 					check(q.row("select exists(select from identities where tenant=$1 and domain=$2 and actor=$3 and not revoked and expires>now() and kind in ('sales','manager'))", q.tenant, q.domain, target.Owner).Scan(&ok))
 					require(ok)
@@ -273,7 +276,7 @@ func (q *request) decide(id string) M {
 	}
 	prop.State = decision
 	prop.Data["decided_by"] = q.actor
-	prop.Data["reason"] = in.str("reason")
+	prop.Data["reason"] = in.Str("reason")
 	q.save(prop, "proposal.decided")
-	return M{"status": decision, "result": prop.Data.str("result")}
+	return M{"status": decision, "result": prop.Data.Str("result")}
 }

@@ -14,14 +14,20 @@ $env:FQ_BROWSER = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
 
 | 检查 | 结果 | 边界 |
 | --- | --- | --- |
-| 依赖校验、go vet、Windows 集成及浏览器 | 通过，Go 语句覆盖率 87.1% | 不计 JavaScript、SQL、Python 语句覆盖 |
+| 依赖校验、go vet、Windows 集成及浏览器 | 通过，项目内跨包 Go 语句覆盖率 88.6% | 不计 JavaScript、SQL、Python 语句覆盖 |
 | API 成功调用 | 48/48 个不同的方法与路径组合在本轮审计中找到 2xx 记录 | 统计 CLI 映射去重及确认、决定两条人工路径。首页和 MCP 传输单测。不能证明所有输入与权限组合 |
 | 认领争抢 | 100 轮，每轮 50 个同时请求，100 个事件、4,900 个冲突、0 次重试耗尽 | 同一轮竞争一条记录 |
-| Linux Go 1.25 竞态检测 | 连续 3 轮通过，Go 语句覆盖率 87.1% | Docker 共享测试数据库，浏览器在 Windows 侧运行 |
+| Linux Go 1.25 竞态检测 | 连续 3 轮通过 | Docker 共享测试数据库，浏览器在 Windows 侧运行 |
 | 运维命令 | 建库迁移、外部模式初始化、签发、轮换、旧令牌失效及委托禁止延时通过 | 在子进程调用命令入口 |
 | 隔离恢复演练 | 单笔合成样本经 pg_dump、pg_restore、迁移、隔离与清理，保留 1 条主记录、1 条历史和 1 条事件，恢复凭据有效数为 0 | 参见[恢复手册](recovery.md)。未演练多租户选择性回灌 |
 
-回归入口见 [业务测试](../records_test.go)、[请求构造及审计对照](../client_test.go)、[并发测试](../contention_test.go)和[网页操作](../tests/browser.cjs)。临时实例以 FQ_CHECK_ROUTES=1 启用接口对照，勿用于只运行部分子测试的情况。
+回归入口见 [业务测试](../internal/server/integration_test.go)、[请求构造](../internal/client/client_test.go)、[审计对照](../internal/server/routes_test.go)、[并发测试](../internal/server/contention_test.go)和[网页操作](../tests/browser.cjs)。临时实例以 FQ_CHECK_ROUTES=1 启用接口对照，勿用于只运行部分子测试的情况。
+
+### 目录调整后的验证
+
+- 从仓库根目录构建 Windows 可执行文件和 Linux 镜像。用已有测试卷升级，setup 成功退出，核对页返回 200，运维轮换成功。容器内 CLI 与宿主机 CLI 读取同一授权身份，返回相同租户、授权域、角色和配置。
+- 合并覆盖率取自 `go tool cover -func=.local/coverage.out` 的 total 行，限定本项目模块路径。各包单次输出不能直接相加。web 与 internal/postgres 是内嵌资源，分别通过核对页和数据库迁移实际加载。
+- 重构后在 Windows 上执行 120 秒混合负载，共 240 页、12,000 个来源条目，生成 2,400 个任务，全部完成，失败请求为 0。与原 Linux 长测的运行环境不同，不直接比较延迟。
 
 ## 手工复现条件
 
@@ -34,7 +40,7 @@ go test -count=3 -cover ./...
 go test -race -count=3 ./...
 ~~~
 
-浏览器测试先执行 npm install --prefix .local --ignore-scripts playwright。设置 FQ_BROWSER 为本机 Chrome 可执行文件的绝对路径，FQ_BROWSER_TEST=1，再运行 go test -count=1 -run TestRecords/browser -v。依赖和本机凭据不提交。
+浏览器测试先执行 npm install --prefix .local --ignore-scripts playwright。设置 FQ_BROWSER 为本机 Chrome 可执行文件的绝对路径，FQ_BROWSER_TEST=1，再运行 go test -count=1 -run TestRecords/browser -v ./internal/server。依赖和本机凭据不提交。
 
 ## 已运行的检查
 
@@ -45,7 +51,7 @@ go test -race -count=3 ./...
 
 ## 60 秒短测
 
-先运行集成测试建好表及权限。在同一测试库设置 FQ_LOAD=1，运行 go test -run TestTeamLoad -count=1 -timeout 5m -v。每次会新写约 30 万行，保留数据供检查。
+先运行集成测试建好表及权限。在同一测试库设置 FQ_LOAD=1，运行 go test -run TestTeamLoad -count=1 -timeout 5m -v ./internal/server。每次会新写约 30 万行，保留数据供检查。
 
 Windows Go 1.27.5 运行进程内 HTTP 处理器，连接 Docker Desktop 中的 PostgreSQL 17。Docker 引擎可用 32 个逻辑 CPU 和约 47 GiB 内存，未约束成设计里的 4 核机器。3 个租户各 10 万条合成主记录，50 个人员身份、10 个 Agent 身份。每秒计划发起 20 次，合计 1,200 次，非 200 响应 0 次。
 

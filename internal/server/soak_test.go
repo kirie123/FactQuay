@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"bytes"
@@ -38,6 +38,7 @@ func (st *sample) report(t *testing.T, elapsed time.Duration) {
 		t.Logf("%s n=%d p95=%s p99=%s", k, len(d), d[len(d)*95/100].Round(time.Microsecond), d[len(d)*99/100].Round(time.Microsecond))
 	}
 }
+
 func TestSoak(t *testing.T) {
 	run := os.Getenv("FQ_SOAK")
 	if run == "" {
@@ -128,7 +129,7 @@ func TestSoak(t *testing.T) {
 				if time.Since(last) > 40*time.Second {
 					op := "leases"
 					if lease != nil {
-						op += "/" + lease.str("lease_id") + "/renew"
+						op += "/" + lease.Str("lease_id") + "/renew"
 					} else {
 						lease = M{"watch_id": "W"}
 					}
@@ -144,7 +145,7 @@ func TestSoak(t *testing.T) {
 					key := j % 10
 					items = append(items, M{"external_id": fmt.Sprintf("item-%d-%d", round, key), "version": 1, "excerpt": "Synthetic source"})
 				}
-				page := M{"watch_id": "W", "generation": lease["generation"], "lease_id": lease["lease_id"], "checkpoint_version": round, "from": lease.str("resume_from"), "next": fmt.Sprint(round + 1), "parsed": true, "items": items}
+				page := M{"watch_id": "W", "generation": lease["generation"], "lease_id": lease["lease_id"], "checkpoint_version": round, "from": lease.Str("resume_from"), "next": fmt.Sprint(round + 1), "parsed": true, "items": items}
 				res := call(collectors[i], "ingest-batches", page, fmt.Sprintf("batch%d", i))
 				if res == nil || integer(res["added"]) != 10 {
 					t.Errorf("page failure at %d", round)
@@ -160,9 +161,9 @@ func TestSoak(t *testing.T) {
 			defer wg.Done()
 			for round := 0; time.Since(start) < duration; round++ {
 				v := call(extractors[i], "extractions/claim", M{"watch_id": "W"}, "claim")
-				if v != nil && v.str("status") != "empty" {
-					result := call(extractors[i], "extractions/"+v.str("extraction_id")+"/results", M{"generation": v["generation"], "status": "done"}, "finish")
-					if result != nil && result.str("status") == "done" {
+				if v != nil && v.Str("status") != "empty" {
+					result := call(extractors[i], "extractions/"+v.Str("extraction_id")+"/results", M{"generation": v["generation"], "status": "done"}, "finish")
+					if result != nil && result.Str("status") == "done" {
 						finished.Add(1)
 					}
 				}

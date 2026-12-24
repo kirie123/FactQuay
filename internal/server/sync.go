@@ -1,31 +1,32 @@
-package main
+package server
 
 import (
 	"errors"
-	"github.com/jackc/pgx/v5"
 	"net/http"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func (q *request) syncAPI(r *http.Request, p []string) M {
 	q.allow("consumer")
 	in := q.input
 	if len(p) >= 3 && p[1] == "actions" {
-		require(safeID.MatchString(p[2]))
+		require(validID(p[2]))
 		if len(p) == 4 && r.Method == "POST" && p[3] == "receipts" {
-			require(in.str("external_id") != "" && len(in.str("external_id")) <= 128)
-			q.exec("insert into actions values($1,$2,$3,$4,$5) on conflict do nothing", q.tenant, q.domain, p[2], q.actor, M{"external_id": in.str("external_id")})
+			require(in.Str("external_id") != "" && len(in.Str("external_id")) <= 128)
+			q.exec("insert into actions values($1,$2,$3,$4,$5) on conflict do nothing", q.tenant, q.domain, p[2], q.actor, M{"external_id": in.Str("external_id")})
 		} else if len(p) != 3 || r.Method != "GET" {
 			fail(404, "NOT_FOUND")
 		}
 		var out M
 		check(q.row("select result from actions where actor=$1 and id=$2", q.actor, p[2]).Scan(&out))
-		if r.Method == "POST" && in.str("external_id") != out.str("external_id") {
+		if r.Method == "POST" && in.Str("external_id") != out.Str("external_id") {
 			fail(409, "KEY_REUSED")
 		}
 		return out
 	}
 	if q.op == "POST /v1/snapshots" {
-		c := in.str("collection")
+		c := in.Str("collection")
 		_, ok := collections[c]
 		require(ok)
 		id := uid()
@@ -88,7 +89,7 @@ func (q *request) syncAPI(r *http.Request, p []string) M {
 		fail(409, "SNAPSHOT_PENDING")
 	}
 	if len(p) == 4 && p[1] == "subscriptions" && p[3] == "acks" && r.Method == "POST" {
-		key := in.str("page_receipt")
+		key := in.Str("page_receipt")
 		if previous != nil && *previous == key {
 			return M{"status": "acknowledged"}
 		}

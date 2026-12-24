@@ -8,6 +8,24 @@
 
 支持从空库启动和独立运行，不要求部署大模型或聊天平台。需要持续收集资料时，由获准的外部程序调用采集接口。
 
+## 代码导航
+
+从仓库根目录执行 `go build -o factquay ./cmd/factquay` 或 `go run ./cmd/factquay --help`。Windows 可将输出名改为 factquay.exe。容器启动命令和数据卷沿用原配置。
+
+| 目录 | 职责 | 从这里开始 |
+| --- | --- | --- |
+| [cmd/factquay](cmd/factquay) | 单一可执行文件入口 | [main.go](cmd/factquay/main.go) 区分普通客户端、运维和服务启动 |
+| [internal/api](internal/api) | 客户端和服务端共享的输入类型与标识符规则 | [types.go](internal/api/types.go) |
+| [internal/client](internal/client) | 统一命令目录、HTTP 客户端、CLI、MCP 工具 | [endpoints.go](internal/client/endpoints.go) |
+| [internal/server](internal/server) | 鉴权、租户隔离、事务、业务流程与服务端测试 | [http.go](internal/server/http.go) → [transaction.go](internal/server/transaction.go) → [records.go](internal/server/records.go) |
+| [internal/postgres](internal/postgres) | 表结构、索引、行级策略和应用授权，供 Go 与 Compose 共用 | [schema.sql](internal/postgres/schema.sql) 和 [grants.sql](internal/postgres/grants.sql) |
+| [web](web) | 嵌入二进制的人工核对页 | [review.html](web/review.html) |
+| [deploy/postgres](deploy/postgres) | 部署角色、定期维护、隔离恢复脚本 | 操作前阅读[恢复手册](docs/recovery.md) |
+| [examples](examples) · [tests](tests) | 外部调用示例、浏览器脚本和整体验证入口 | [feed.py](examples/feed.py) · [verify.ps1](tests/verify.ps1) |
+| [docs](docs) | 使用说明、设计目标和测试证据 | [启动](docs/quickstart.md) · [实测](docs/verification.md) |
+
+Go 测试和被测包放在一起。修改业务流程时先从 internal/server 下的 workflow、sales、scan、jobs、sync 对应文件入手。业务写入共用一次授权检查、事务、事件与回执处理。新增可调用操作时同步检查客户端目录和接口验收。
+
 ## 一天的使用过程
 
 早上，两个搜索主题都找到工厂的一份公告。销售只领一次，工程师可以同时补充资格反证。中午，公告改了截止日，旧审批会被拦住。下午，主管确认参与，销售看到负责人和下一步。夜间补采重读一千份原文，第二天只呈现实质变化，另列哪些来源中断。取消宿主安装后，团队仍能用独立审阅页和 CLI 处理原来的数据。

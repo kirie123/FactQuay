@@ -1,13 +1,9 @@
-package main
+package server
 
 import (
 	"context"
-	_ "embed"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +11,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/kirie123/FactQuay/internal/client"
+	"github.com/kirie123/FactQuay/internal/postgres"
 )
 
 type authTransport string
@@ -31,8 +34,7 @@ func TestOperatorWorker(t *testing.T) {
 	}
 	for i, v := range os.Args {
 		if v == "--" {
-			os.Args = append([]string{"factquay"}, os.Args[i+1:]...)
-			main()
+			Run(os.Args[i+1:])
 			os.Exit(0)
 		}
 	}
@@ -41,13 +43,9 @@ func TestOperatorWorker(t *testing.T) {
 
 func TestStdioWorker(t *testing.T) {
 	if os.Getenv("FQ_CHILD") == "1" {
-		os.Args = []string{"factquay", "mcp"}
-		main()
+		os.Exit(client.CLI([]string{"mcp"}))
 	}
 }
-
-//go:embed grants.sql
-var grants string
 
 func TestRecords(t *testing.T) {
 	url := os.Getenv("FQ_TEST_DATABASE")
@@ -59,9 +57,9 @@ func TestRecords(t *testing.T) {
 	check(err)
 	defer admin.Close()
 	exec := func(sql string, args ...any) { _, err := admin.Exec(ctx, sql, args...); check(err) }
-	exec(schema)
+	exec(postgres.Schema)
 	exec("do $$ begin if not exists(select from pg_roles where rolname='fq_runtime') then create role fq_runtime;end if;end $$")
-	exec(grants)
+	exec(postgres.Grants)
 	var since string
 	check(admin.QueryRow(ctx, "select clock_timestamp()::text").Scan(&since))
 	cfg, err := pgxpool.ParseConfig(url)
@@ -106,7 +104,7 @@ func TestRecords(t *testing.T) {
 		tenant := uid()
 		exec("insert into tenants(id) values($1)", tenant)
 		analyst, manager, second, engineer, sales := issue(tenant, "d", "analyst"), issue(tenant, "d", "manager"), issue(tenant, "d", "manager"), issue(tenant, "d", "engineer"), issue(tenant, "d", "sales")
-		ownerID := call(sales, "GET", "context", "", "", 200).str("actor")
+		ownerID := call(sales, "GET", "context", "", "", 200).Str("actor")
 		add := func(replaces string) (string, string) {
 			call(analyst, "POST", "observations", uid(), `{"source_version_id":"E1","excerpt":"drawing list"}`, 202)
 			var oid string
@@ -114,7 +112,7 @@ func TestRecords(t *testing.T) {
 			body := `{"revision":1,"issuer":"A","notice":"17","lot":"A","phase":"I","title":"demo","replaces":"` + replaces + `"}`
 			call(analyst, "POST", "observations/"+oid+"/reviews", uid(), body, 403)
 			got := call(engineer, "POST", "observations/"+oid+"/reviews", uid(), body, 200)
-			return oid, got.str("candidate_id")
+			return oid, got.Str("candidate_id")
 		}
 		first, candidate := add("")
 		_, dup := add("")
@@ -124,17 +122,17 @@ func TestRecords(t *testing.T) {
 		propose := func(rev string) string {
 			body := `{"kind":"candidate.convert","target":{"id":"` + candidate + `","revision":` + rev + `},"values":{"title":"test","owner_id":"` + ownerID + `","next_action":"call","next_action_at":"2027-01-12T00:00:00Z"}}`
 			call(analyst, "POST", "proposals/preview", "", body, 200)
-			return call(analyst, "POST", "proposals", uid(), body, 202).str("proposal_id")
+			return call(analyst, "POST", "proposals", uid(), body, 202).Str("proposal_id")
 		}
 		old := propose("1")
 		add(first)
 		decision := `{"proposal_revision":1,"decision":"approved"}`
 		confirm := func(tok, path string) string {
 			result := call(tok, "POST", strings.TrimSuffix(path, "decisions")+"confirmations", uid(), decision, 200)
-			return strings.TrimSuffix(decision, "}") + ",\"confirmation\":\"" + result.str("confirmation") + "\"}"
+			return strings.TrimSuffix(decision, "}") + ",\"confirmation\":\"" + result.Str("confirmation") + "\"}"
 		}
 		stale := call(manager, "POST", "proposals/"+old+"/decisions", uid(), confirm(manager, "proposals/"+old+"/decisions"), 409)
-		if stale.str("code") != "STALE_EVIDENCE" {
+		if stale.Str("code") != "STALE_EVIDENCE" {
 			t.Error(stale)
 		}
 		path := "proposals/" + propose("2") + "/decisions"
@@ -157,10 +155,10 @@ func TestRecords(t *testing.T) {
 		token := issue(b, "bridge", "analyst")
 		t.Setenv("FQ_TOKEN", token)
 		t.Setenv("FQ_URL", ts.URL)
-		if cli([]string{"whoami", "--json"}) != 0 || cli([]string{"records", "find", "candidates", "--limit", "5", "--json"}) != 0 {
+		if client.CLI([]string{"whoami", "--json"}) != 0 || client.CLI([]string{"records", "find", "candidates", "--limit", "5", "--json"}) != 0 {
 			t.Fatal("cli")
 		}
-		c := client{base: ts.URL, token: token}
+		c := client.New(ts.URL, token, nil)
 		t.Run("streamable", func(t *testing.T) {
 			transport := &mcp.StreamableClientTransport{Endpoint: ts.URL + "/mcp", DisableStandaloneSSE: true, HTTPClient: &http.Client{Transport: authTransport(token)}}
 			session, e := mcp.NewClient(&mcp.Implementation{Name: "integration", Version: "0.1"}, nil).Connect(ctx, transport, nil)
@@ -186,7 +184,7 @@ func TestRecords(t *testing.T) {
 				t.Fatal("stdio failed")
 			}
 		})
-		server := c.bridge(ctx)
+		server := c.Bridge(ctx)
 		left, right := mcp.NewInMemoryTransports()
 		ss, e := server.Connect(ctx, left, nil)
 		check(e)
@@ -238,7 +236,7 @@ func TestRecords(t *testing.T) {
 		invoke("fq_describe", M{"id": "candidates"})
 		invoke("fq_queue", M{"id": "mine"})
 		obs := invoke("fq_observe", M{"idempotency_key": "e1", "body": M{"source_version_id": "e1", "excerpt": "project"}})
-		invoke("fq_receipt", M{"id": obs.str("receipt_id")})
+		invoke("fq_receipt", M{"id": obs.Str("receipt_id")})
 		var oid, pid string
 		check(admin.QueryRow(ctx, "select id from objects where tenant=$1 and domain='bridge' and collection='observations'", b).Scan(&oid))
 		check(admin.QueryRow(ctx, "select id from objects where tenant=$1 and domain='bridge' and collection='proposals'", b).Scan(&pid))
@@ -248,8 +246,8 @@ func TestRecords(t *testing.T) {
 		invoke("fq_proposal", M{"id": pid})
 		body := M{"kind": "hypothesis.create", "values": M{"title": "market"}, "inference": "needs validation"}
 		invoke("fq_preview", M{"body": body})
-		replay, status := c.invoke(ctx, byTool("fq_propose"), "", "proposal", body)
-		if status != 202 || replay.str("proposal_id") != pid {
+		replay, status := c.Invoke(ctx, client.ByTool("fq_propose"), "", "proposal", body)
+		if status != 202 || replay.Str("proposal_id") != pid {
 			t.Fatalf("cross adapter retry: %v", replay)
 		}
 		for _, tool := range tools.Tools {
@@ -257,15 +255,15 @@ func TestRecords(t *testing.T) {
 				t.Errorf("unexercised: %s", tool.Name)
 			}
 		}
-		for _, args := range []string{"collections list", "schema show candidates", "records get " + oid, "records related " + oid, "records find observations --fields id,title --eq state=pending_review --limit 3", "queues list mine", "claims evidence " + oid, "watches get W", "watches digest W", "watches health W", "proposals get " + pid, "receipts get " + obs.str("receipt_id")} {
-			if cli(strings.Fields(args)) != 0 {
+		for _, args := range []string{"collections list", "schema show candidates", "records get " + oid, "records related " + oid, "records find observations --fields id,title --eq state=pending_review --limit 3", "queues list mine", "claims evidence " + oid, "watches get W", "watches digest W", "watches health W", "proposals get " + pid, "receipts get " + obs.Str("receipt_id")} {
+			if client.CLI(strings.Fields(args)) != 0 {
 				t.Errorf("cli %s", args)
 			}
 		}
-		if cli([]string{"records", "find", "candidates", "--limit", "1000"}) != 2 {
+		if client.CLI([]string{"records", "find", "candidates", "--limit", "1000"}) != 2 {
 			t.Error("CLI invalid limit")
 		}
-		if cli([]string{"records", "get", "unknown"}) != 4 {
+		if client.CLI([]string{"records", "get", "unknown"}) != 4 {
 			t.Error("CLI not found")
 		}
 	})
@@ -275,13 +273,13 @@ func TestRecords(t *testing.T) {
 			raw, _ := json.Marshal(v)
 			return call(token, "POST", path, uid(), string(raw), status)
 		}
-		actor := call(worker, "GET", "context", "", "", 200).str("actor")
+		actor := call(worker, "GET", "context", "", "", 200).Str("actor")
 		watch := M{"watch_id": "W1"}
 		post(mgr, "watches", M{"watch_id": "W1", "collector": actor}, 200)
 		post(agent, "leases", watch, 403)
 		l := post(worker, "leases", watch, 200)
 		l["watch_id"] = "W1"
-		post(worker, "leases/"+l.str("lease_id")+"/renew", l, 200)
+		post(worker, "leases/"+l.Str("lease_id")+"/renew", l, 200)
 		exec("update watches set expires=now() where tenant=$1", b)
 		next := post(worker, "leases", watch, 200)
 		post(worker, "ingest-batches", l, 409)
@@ -301,27 +299,27 @@ func TestRecords(t *testing.T) {
 			t.Fatal("duplicate")
 		}
 		task := post(extractor, "extractions/claim", watch, 200)
-		id := task.str("extraction_id")
+		id := task.Str("extraction_id")
 		post(extractor, "extractions/"+id+"/renew", task, 200)
 		task["status"] = "done"
 		result = post(extractor, "extractions/"+id+"/results", task, 200)
 		post(extractor, "extractions/"+id+"/results", task, 409)
-		if post(extractor, "extractions/claim", watch, 200).str("status") != "empty" {
+		if post(extractor, "extractions/claim", watch, 200).Str("status") != "empty" {
 			t.Fatal("queue not empty")
 		}
-		o := result.str("observation_id")
+		o := result.Str("observation_id")
 		review := post(mgr, "observations/"+o+"/reviews", M{"issuer": "I", "lot": "A", "phase": "1", "notice": "P17", "revision": 1, "title": "drawing"}, 200)
-		proposal := post(agent, "proposals", M{"kind": "candidate.reject", "target": M{"id": review.str("candidate_id"), "revision": 1}, "values": M{"title": "bad fit", "reason": "none"}}, 202)
+		proposal := post(agent, "proposals", M{"kind": "candidate.reject", "target": M{"id": review.Str("candidate_id"), "revision": 1}, "values": M{"title": "bad fit", "reason": "none"}}, 202)
 		next["from"] = "p2"
 		next["next"] = "p3"
 		next["checkpoint_version"] = 2
 		next["items"] = []M{{"external_id": "P17", "excerpt": "correction", "version": 2}}
 		post(worker, "ingest-batches", next, 200)
-		path := "proposals/" + proposal.str("proposal_id")
+		path := "proposals/" + proposal.Str("proposal_id")
 		decision := M{"decision": "approved", "proposal_revision": 1}
 		challenge := post(mgr, path+"/confirmations", decision, 200)
-		decision["confirmation"] = challenge.str("confirmation")
-		if post(mgr, path+"/decisions", decision, 409).str("code") != "STALE_EVIDENCE" {
+		decision["confirmation"] = challenge.Str("confirmation")
+		if post(mgr, path+"/decisions", decision, 409).Str("code") != "STALE_EVIDENCE" {
 			t.Error("old proposal approved before extraction")
 		}
 		for _, suffix := range []string{"", "/health", "/digest"} {
@@ -336,7 +334,7 @@ func TestRecords(t *testing.T) {
 		}
 		add()
 		snap := call(token, "POST", "snapshots", uid(), `{"collection":"observations"}`, 200)
-		sub := snap.str("snapshot_id")
+		sub := snap.Str("snapshot_id")
 		add()
 		page := call(token, "GET", "snapshots/"+sub+"/pages", "", "", 200)
 		if len(page["items"].([]any)) != 1 {
@@ -344,13 +342,13 @@ func TestRecords(t *testing.T) {
 		}
 		pull := func() M { return call(token, "GET", "changes?subscription="+sub, "", "", 200) }
 		events := pull()
-		if len(events["events"].([]any)) != 1 || pull().str("page_receipt") != events.str("page_receipt") {
+		if len(events["events"].([]any)) != 1 || pull().Str("page_receipt") != events.Str("page_receipt") {
 			t.Fatal("bad event replay")
 		}
 		ack := "subscriptions/" + sub + "/acks"
 		call(token, "POST", ack, uid(), `{"page_receipt":"x"}`, 409)
 		for i := 0; i < 2; i++ {
-			call(token, "POST", ack, uid(), `{"page_receipt":"`+events.str("page_receipt")+`"}`, 200)
+			call(token, "POST", ack, uid(), `{"page_receipt":"`+events.Str("page_receipt")+`"}`, 200)
 		}
 		if len(pull()["events"].([]any)) != 0 {
 			t.Fatal("ack not persisted")
@@ -370,7 +368,7 @@ func TestRecords(t *testing.T) {
 	t.Run("jobs", func(t *testing.T) {
 		mgr := issue(b, "files", "manager")
 		post := func(path, data string) M { return call(mgr, "POST", "jobs"+path, uid(), data, 200) }
-		id := post("", `{"kind":"import","collection":"observations"}`).str("job_id")
+		id := post("", `{"kind":"import","collection":"observations"}`).Str("job_id")
 		post("/"+id+"/chunks", `{"part":0,"items":[{"source_version_id":"e","excerpt":"title"},{"source_version_id":"e","excerpt":"title"}]}`)
 		if integer(post("/"+id+"/preview", "")["duplicates"]) != 1 {
 			t.Fatal("duplicates")
@@ -378,38 +376,38 @@ func TestRecords(t *testing.T) {
 		if integer(post("/"+id+"/apply", "")["added"]) != 1 {
 			t.Fatal("import")
 		}
-		exp := post("", `{"kind":"export","collection":"observations"}`).str("job_id")
+		exp := post("", `{"kind":"export","collection":"observations"}`).Str("job_id")
 		post("/"+exp+"/advance", "")
 		call(mgr, "GET", "jobs/"+exp, "", "", 200)
 		file := call(mgr, "GET", "jobs/"+exp+"/chunks?part=0", "", "", 200)
 		if len(file["items"].([]any)) != 1 {
 			t.Error("export")
 		}
-		c := post("", `{"kind":"export","collection":"observations"}`).str("job_id")
+		c := post("", `{"kind":"export","collection":"observations"}`).Str("job_id")
 		post("/"+c+"/cancel", "")
 		call(mgr, "GET", "jobs/"+c+"/chunks?part=0", "", "", 422)
 	})
 	t.Run("admin", func(t *testing.T) {
 		ts := httptest.NewServer(s)
 		defer ts.Close()
-		admin := client{base: ts.URL, token: issue(b, "admin", "admin")}
-		auditor := client{base: ts.URL, token: issue(b, "admin", "auditor")}
+		admin := client.New(ts.URL, issue(b, "admin", "admin"), nil)
+		auditor := client.New(ts.URL, issue(b, "admin", "auditor"), nil)
 		key := uid()
-		u := client{base: ts.URL, token: key}
+		u := client.New(ts.URL, key, nil)
 		for _, v := range []struct {
-			c    client
-			e    endpoint
+			c    client.Client
+			e    client.Endpoint
 			body M
 			want int
 		}{
-			{admin, endpoints[0], M{"actor": "user", "role": "sales", "ttl_minutes": 30, "digest": hex.EncodeToString(hash(key))}, 200},
-			{u, byTool("fq_context"), nil, 200},
-			{u, endpoints[1], M{"actor": "user"}, 403},
-			{admin, endpoints[1], M{"actor": "user"}, 200},
-			{u, byTool("fq_context"), nil, 401},
-			{auditor, endpoints[2], nil, 200},
+			{admin, client.Command("admin add"), M{"actor": "user", "role": "sales", "ttl_minutes": 30, "digest": hex.EncodeToString(hash(key))}, 200},
+			{u, client.ByTool("fq_context"), nil, 200},
+			{u, client.Command("admin revoke"), M{"actor": "user"}, 403},
+			{admin, client.Command("admin revoke"), M{"actor": "user"}, 200},
+			{u, client.ByTool("fq_context"), nil, 401},
+			{auditor, client.Command("admin audit"), nil, 200},
 		} {
-			result, status := v.c.invoke(ctx, v.e, "", uid(), v.body)
+			result, status := v.c.Invoke(ctx, v.e, "", uid(), v.body)
 			if status != v.want {
 				t.Error(status, result)
 			}
@@ -434,7 +432,7 @@ func TestRecords(t *testing.T) {
 			return call(tok, "POST", "records/search", "", string(raw), n)
 		}
 		first := find(manager, 20, "", 200)
-		cursor := first.str("next_cursor")
+		cursor := first.Str("next_cursor")
 		if cursor == "" || len(first["items"].([]any)) != 20 {
 			t.Fatal("first page")
 		}
@@ -449,7 +447,7 @@ func TestRecords(t *testing.T) {
 		call(manager, "POST", "records/aggregate", "", agg, 200)
 		call(sales, "POST", "records/aggregate", "", agg, 403)
 		call(manager, "POST", "records/aggregate", "", `{"collection":"candidates","group_by":"amount"}`, 403)
-		actorID := call(sales, "GET", "context", "", "", 200).str("actor")
+		actorID := call(sales, "GET", "context", "", "", 200).Str("actor")
 		call(manager, "POST", "records/1/transfers", uid(), `{"owner":"`+actorID+`","revision":1}`, 200)
 		for _, queue := range []string{"unassigned", "mine", "review", "handover", "overdue", "needs_evidence"} {
 			call(manager, "GET", "queues/"+queue, "", "", 200)
@@ -472,7 +470,7 @@ func TestRecords(t *testing.T) {
 			if id != "" {
 				body["target"] = M{"id": id, "revision": rev}
 			}
-			prop := submit(rep, "proposals", body, 202).str("proposal_id")
+			prop := submit(rep, "proposals", body, 202).Str("proposal_id")
 			for _, endpoint := range []string{"records/", "proposals/"} {
 				output, _ := json.Marshal(call(rep, "GET", endpoint+prop, "", "", 200))
 				if strings.Contains(string(output), "private-address") || strings.Contains(string(output), "120.50") {
@@ -481,8 +479,8 @@ func TestRecords(t *testing.T) {
 			}
 			decision := M{"decision": "approved", "proposal_revision": 1}
 			path := "proposals/" + prop
-			decision["confirmation"] = submit(mgr, path+"/confirmations", decision, 200).str("confirmation")
-			return submit(mgr, path+"/decisions", decision, 200).str("result")
+			decision["confirmation"] = submit(mgr, path+"/confirmations", decision, 200).Str("confirmation")
+			return submit(mgr, path+"/decisions", decision, 200).Str("result")
 		}
 		company := approve("company.create", "", 0, M{"title": "Test", "registration": "r1", "jurisdiction": "CN"})
 		contact := approve("contact.create", company, 1, M{"title": "Buyer", "contact_detail": "private-address"})
@@ -505,7 +503,7 @@ func TestRecords(t *testing.T) {
 		submit(rep, "jobs", M{"collection": "payments", "kind": "export"}, 403)
 		consumer := issue(b, "sales", "consumer")
 		for _, name := range []string{"proposals", "payments", "contacts"} {
-			snapshot := submit(consumer, "snapshots", M{"collection": name}, 200).str("snapshot_id")
+			snapshot := submit(consumer, "snapshots", M{"collection": name}, 200).Str("snapshot_id")
 			payload, _ := json.Marshal(call(consumer, "GET", "snapshots/"+snapshot+"/pages", "", "", 200))
 			if strings.Contains(string(payload), "private-address") || strings.Contains(string(payload), "120.50") {
 				t.Error("leak in " + name)
@@ -535,10 +533,10 @@ func TestRecords(t *testing.T) {
 		}))
 		defer feed.Close()
 		mgr, collector, extractor := issue(b, "feed", "manager"), issue(b, "feed", "collector"), issue(b, "feed", "extractor")
-		actor := call(collector, "GET", "context", "", "", 200).str("actor")
+		actor := call(collector, "GET", "context", "", "", 200).Str("actor")
 		call(mgr, "POST", "watches", uid(), "{\"watch_id\":\"W\",\"collector\":\""+actor+"\"}", 200)
 		run := func(action, name string) M {
-			cmd := process.Command(py, "examples/feed.py", action, "W", name)
+			cmd := process.Command(py, "../../examples/feed.py", action, "W", name)
 			cmd.Env = []string{"FQ_URL=" + ts.URL, "FQ_SOURCE=" + feed.URL, "FQ_COLLECTOR=" + collector, "FQ_EXTRACTOR=" + extractor, "SystemRoot=" + os.Getenv("SystemRoot"), "PATH=" + os.Getenv("PATH")}
 			out, e := cmd.CombinedOutput()
 			if e != nil {
@@ -549,14 +547,14 @@ func TestRecords(t *testing.T) {
 			return result
 		}
 		first := run("collect", "1")
-		if run("collect", "1").str("batch_id") != first.str("batch_id") {
+		if run("collect", "1").Str("batch_id") != first.Str("batch_id") {
 			t.Fatal("replayed batch")
 		}
 		exec("update watches set expires=now() where tenant=$1 and domain='feed'", b)
 		if integer(run("collect", "2")["added"]) != 0 {
 			t.Fatal("unexpected duplicate")
 		}
-		if run("extract", "1").str("status") != "done" || run("extract", "2").str("status") != "empty" {
+		if run("extract", "1").Str("status") != "done" || run("extract", "2").Str("status") != "empty" {
 			t.Error("unprocessed work")
 		}
 	})
@@ -569,10 +567,10 @@ func TestRecords(t *testing.T) {
 		}
 		create := func(line, decision string, status int) {
 			body := M{"kind": "exception.create", "values": M{"supplier": "S", "order_no": "A", "line": line, "delivery": "1", "title": "late"}, "inference": "deadline"}
-			id := request(rep, "proposals", body, 202).str("proposal_id")
+			id := request(rep, "proposals", body, 202).Str("proposal_id")
 			path := "proposals/" + id
 			confirm := M{"decision": decision, "proposal_revision": 1}
-			confirm["confirmation"] = request(mgr, path+"/confirmations", confirm, 200).str("confirmation")
+			confirm["confirmation"] = request(mgr, path+"/confirmations", confirm, 200).Str("confirmation")
 			request(mgr, path+"/decisions", confirm, status)
 		}
 		create("L1", "approved", 200)
@@ -611,22 +609,22 @@ func TestRecords(t *testing.T) {
 	t.Run("agent delegation", func(t *testing.T) {
 		ts := httptest.NewServer(s)
 		defer ts.Close()
-		operator := client{base: ts.URL, token: issue(b, "delegates", "admin")}
+		operator := client.New(ts.URL, issue(b, "delegates", "admin"), nil)
 		mgr := issue(b, "delegates", "manager")
-		supervisor := call(mgr, "GET", "context", "", "", 200).str("actor")
+		supervisor := call(mgr, "GET", "context", "", "", 200).Str("actor")
 		delegated := uid()
 		data := M{"ttl_minutes": 20, "sponsor": supervisor, "actor": "helper", "purpose": "proposal", "role": "analyst", "digest": hex.EncodeToString(hash(delegated))}
-		result, status := operator.invoke(ctx, endpoints[0], "", uid(), data)
+		result, status := operator.Invoke(ctx, client.Command("admin add"), "", uid(), data)
 		if status != 200 {
 			t.Fatal(status, result)
 		}
 		operatorRun(false, "rotate", b, "delegates", "helper", "analyst")
-		if call(delegated, "GET", "context", "", "", 200).str("sponsor") != supervisor {
+		if call(delegated, "GET", "context", "", "", 200).Str("sponsor") != supervisor {
 			t.Fatal("missing sponsor")
 		}
 		proposal := call(delegated, "POST", "proposals", uid(), `{"kind":"hypothesis.create","values":{"title":"Work"},"inference":"possible"}`, 202)
-		call(mgr, "POST", "proposals/"+proposal.str("proposal_id")+"/decisions", uid(), `{"decision":"approved","proposal_revision":1}`, 403)
-		_, status = operator.invoke(ctx, endpoints[1], "", uid(), M{"actor": supervisor})
+		call(mgr, "POST", "proposals/"+proposal.Str("proposal_id")+"/decisions", uid(), `{"decision":"approved","proposal_revision":1}`, 403)
+		_, status = operator.Invoke(ctx, client.Command("admin revoke"), "", uid(), M{"actor": supervisor})
 		if status != 200 {
 			t.Fatal(status)
 		}
@@ -640,9 +638,9 @@ func TestRecords(t *testing.T) {
 		if len(call(me, "GET", "queues/review", "", "", 200)["items"].([]any)) != 1 {
 			t.Fatal("personal queue")
 		}
-		path := "proposals/" + proposal.str("proposal_id")
+		path := "proposals/" + proposal.Str("proposal_id")
 		decision := `{"decision":"approved","proposal_revision":1}`
-		code := call(me, "POST", path+"/confirmations", uid(), decision, 200).str("confirmation")
+		code := call(me, "POST", path+"/confirmations", uid(), decision, 200).Str("confirmation")
 		call(me, "POST", path+"/decisions", uid(), strings.TrimSuffix(decision, "}")+",\"confirmation\":\""+code+"\"}", 200)
 		agent := issue(external, "company", "analyst")
 		call(agent, "POST", "proposals", uid(), `{"kind":"candidate.convert"}`, 403)
@@ -668,13 +666,13 @@ func TestRecords(t *testing.T) {
 	if rev != 2 || owner == "" {
 		t.Fatal("expected one winner")
 	}
-	if call(x, "GET", "context", "", "", 200).str("actor") != owner {
+	if call(x, "GET", "context", "", "", 200).Str("actor") != owner {
 		x, y = y, x
 	}
 	got := call(x, "POST", claim, "same", `{"revision":1}`, 200)
 	call(x, "POST", claim, "same", `{"revision":2}`, 409)
-	call(x, "GET", "receipts/"+got.str("receipt_id"), "", "", 200)
-	call(y, "GET", "receipts/"+got.str("receipt_id"), "", "", 404)
+	call(x, "GET", "receipts/"+got.Str("receipt_id"), "", "", 200)
+	call(y, "GET", "receipts/"+got.Str("receipt_id"), "", "", 404)
 	call(y, "PATCH", path, "edit", `{"revision":2,"title":"changed"}`, 403)
 	call(x, "PATCH", path, "edit", `{"revision":2,"title":"changed"}`, 200)
 	call(x, "POST", path+"/activities", "add", `{"note":"contacted"}`, 200)

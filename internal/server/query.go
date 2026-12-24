@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"encoding/json"
@@ -26,6 +26,7 @@ func init() {
 		collections[t.Collection] = t.Fields
 	}
 }
+
 func (q *request) query(r *http.Request, p []string) M {
 	in := q.input
 	count := 20
@@ -45,7 +46,7 @@ func (q *request) query(r *http.Request, p []string) M {
 		return M{"collection": p[2], "fields": fields, "schema_version": 1}
 	case len(p) == 4 && p[1] == "records" && p[3] == "edges" && r.Method == "GET":
 		v := q.get(p[2], false)
-		cond = "(data->>'parent'=" + bind(v.ID) + " or id=nullif(" + bind(v.Data.str("parent")) + "::text,''))"
+		cond = "(data->>'parent'=" + bind(v.ID) + " or id=nullif(" + bind(v.Data.Str("parent")) + "::text,''))"
 	case len(p) == 3 && p[1] == "queues" && r.Method == "GET":
 		switch p[2] {
 		case "mine":
@@ -69,11 +70,11 @@ func (q *request) query(r *http.Request, p []string) M {
 			fail(404, "NOT_FOUND")
 		}
 	case q.op == "POST /v1/records/search":
-		collection = in.str("collection")
+		collection = in.Str("collection")
 		_, ok := collections[collection]
 		require(ok)
 		cond = "collection=" + bind(collection)
-		cursor = in.str("cursor")
+		cursor = in.Str("cursor")
 		if _, ok := in["limit"]; ok {
 			n, e := strconv.Atoi(toText(in["limit"]))
 			require(e == nil && n > 0 && n <= 100)
@@ -136,7 +137,7 @@ func (q *request) query(r *http.Request, p []string) M {
 	next := ""
 	for rows.Next() {
 		if len(items) == count {
-			next = items[count-1].str("id")
+			next = items[count-1].Str("id")
 			break
 		}
 		var id, c, owner, state, title string
@@ -170,4 +171,5 @@ func (q *request) query(r *http.Request, p []string) M {
 	}
 	return M{"consistency": "live", "items": items, "next_cursor": next, "truncated": next != ""}
 }
+
 func toText(v any) string { x, _ := json.Marshal(v); return strings.Trim(string(x), "\"") }

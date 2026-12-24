@@ -1,4 +1,4 @@
-package main
+package server
 
 import "encoding/json"
 
@@ -24,18 +24,19 @@ func (t Template) validate(values M) {
 		require(allowed[key] && ok)
 	}
 	for _, key := range t.Key {
-		require(safeID.MatchString(values.str(key)))
+		require(validID(values.Str(key)))
 	}
 }
+
 func (t Template) apply(target *record, proposal record) {
 	t.validate(target.Data)
 	target.Collection = t.Collection
-	target.Data["inference"] = proposal.Data.str("inference")
-	target.Data["counterevidence"] = proposal.Data.str("counterevidence")
+	target.Data["inference"] = proposal.Data.Str("inference")
+	target.Data["counterevidence"] = proposal.Data.Str("counterevidence")
 	if len(t.Key) > 0 {
 		parts := []string{}
 		for _, key := range t.Key {
-			parts = append(parts, target.Data.str(key))
+			parts = append(parts, target.Data.Str(key))
 		}
 		raw, e := json.Marshal(parts)
 		check(e)

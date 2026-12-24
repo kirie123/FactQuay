@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"regexp"
@@ -23,48 +23,48 @@ func (q *request) visible(v record) record {
 }
 
 func (q *request) salesProposal(kind string, v, data M) {
-	require(v.str("title") != "")
+	require(v.Str("title") != "")
 	for _, value := range v {
 		_, ok := value.(string)
 		require(ok)
 	}
-	if v.str("amount") != "" || v.str("currency") != "" {
+	if v.Str("amount") != "" || v.Str("currency") != "" {
 		q.allow("sales", "manager")
-		require(amountPattern.MatchString(v.str("amount")) && currencyPattern.MatchString(v.str("currency")))
+		require(amountPattern.MatchString(v.Str("amount")) && currencyPattern.MatchString(v.Str("currency")))
 	}
 	if kind == "company.create" {
-		require(safeID.MatchString(v.str("registration")) && safeID.MatchString(v.str("jurisdiction")))
+		require(validID(v.Str("registration")) && validID(v.Str("jurisdiction")))
 		return
 	}
 	ref := object(q.input["target"])
-	source := q.get(ref.str("id"), false)
+	source := q.get(ref.Str("id"), false)
 	equalRevision(ref["revision"], source.Revision)
 	data["parent"] = source.ID
 	data["baseline"] = source.Revision
 	switch kind {
 	case "contact.create":
 		q.allow("sales", "manager")
-		require(source.Collection == "companies" && v.str("contact_detail") != "")
+		require(source.Collection == "companies" && v.Str("contact_detail") != "")
 		for _, key := range []string{"from", "until"} {
-			if v.str(key) != "" {
-				_, err := time.Parse(time.DateOnly, v.str(key))
+			if v.Str(key) != "" {
+				_, err := time.Parse(time.DateOnly, v.Str(key))
 				require(err == nil)
 			}
 		}
-		require(v.str("until") == "" || v.str("until") >= v.str("from"))
+		require(v.Str("until") == "" || v.Str("until") >= v.Str("from"))
 	case "opportunity.advance":
 		require(source.Collection == "opportunities" && source.State == "open")
-		switch v.str("stage") {
+		switch v.Str("stage") {
 		case "qualified", "quoted", "negotiating":
 		case "won", "lost":
-			require(v.str("reason") != "")
+			require(v.Str("reason") != "")
 		default:
 			fail(422, "INVALID_INPUT")
 		}
 	case "payment.record":
 		q.allow("sales", "manager")
-		require(source.Collection == "opportunities" && source.State == "won" && safeID.MatchString(v.str("payment_ref")) && v.str("amount") != "")
-		_, err := time.Parse(time.DateOnly, v.str("paid_on"))
+		require(source.Collection == "opportunities" && source.State == "won" && validID(v.Str("payment_ref")) && v.Str("amount") != "")
+		_, err := time.Parse(time.DateOnly, v.Str("paid_on"))
 		require(err == nil)
 	default:
 		fail(422, "INVALID_INPUT")
@@ -75,7 +75,7 @@ func (q *request) applySales(kind string, values M, source *record, proposal *re
 	if source.ID != "" {
 		equalRevision(proposal.Data["baseline"], source.Revision)
 	}
-	target := record{Owner: proposal.Owner, Data: M{"title": values.str("title")}}
+	target := record{Owner: proposal.Owner, Data: M{"title": values.Str("title")}}
 	if source.ID != "" {
 		target.Data["parent"] = source.ID
 	}
@@ -91,14 +91,14 @@ func (q *request) applySales(kind string, values M, source *record, proposal *re
 		target.Collection = "payments"
 		keys = []string{"amount", "currency", "payment_ref", "paid_on"}
 	case "opportunity.advance":
-		source.Data["stage"] = values.str("stage")
-		if values.str("amount") != "" {
-			source.Data["amount"] = values.str("amount")
-			source.Data["currency"] = values.str("currency")
+		source.Data["stage"] = values.Str("stage")
+		if values.Str("amount") != "" {
+			source.Data["amount"] = values.Str("amount")
+			source.Data["currency"] = values.Str("currency")
 		}
-		if values.str("stage") == "won" || values.str("stage") == "lost" {
-			source.State = values.str("stage")
-			source.Data["reason"] = values.str("reason")
+		if values.Str("stage") == "won" || values.Str("stage") == "lost" {
+			source.State = values.Str("stage")
+			source.Data["reason"] = values.Str("reason")
 		}
 		q.save(*source, "opportunity.advanced")
 		proposal.Data["result"] = source.ID
@@ -107,7 +107,7 @@ func (q *request) applySales(kind string, values M, source *record, proposal *re
 		fail(422, "INVALID_INPUT")
 	}
 	for _, key := range keys {
-		if val := values.str(key); val != "" {
+		if val := values.Str(key); val != "" {
 			target.Data[key] = val
 		}
 	}

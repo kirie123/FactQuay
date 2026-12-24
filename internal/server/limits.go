@@ -1,14 +1,14 @@
-package main
+package server
 
 import (
 	"context"
 	"errors"
-	"github.com/jackc/pgx/v5"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -68,6 +68,7 @@ type service struct {
 func newService(pool *pgxpool.Pool) *service {
 	return &service{db: pool, slots: make(chan struct{}, 38), waiting: make(chan struct{}, 64), limits: limits{active: map[string]int{}}}
 }
+
 func (s *service) enter(ctx context.Context) bool {
 	select {
 	case s.slots <- struct{}{}:
@@ -91,6 +92,7 @@ func (s *service) enter(ctx context.Context) bool {
 		return false
 	}
 }
+
 func workClass(path string) (string, int, int) {
 	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
 	if len(parts) > 1 {
@@ -103,6 +105,7 @@ func workClass(path string) (string, int, int) {
 	}
 	return "interactive", 10, 6
 }
+
 func (s *service) admit(q *request, r *http.Request, digest []byte) func() {
 	var actor, role string
 	e := s.db.QueryRow(q, "select tenant,actor,kind from effective_members where digest=$1", digest).Scan(&q.tenant, &actor, &role)

@@ -48,14 +48,14 @@ docker compose exec -T -e FQ_TOKEN app factquay records find hypotheses --json
 也可使用 Go 1.25 或更新版本构建。CLI 默认访问本机，使用 FQ_URL 可切换可信实例。只向受信任的主机发送令牌。
 
 ~~~powershell
-go build -o factquay.exe .
+go build -o factquay.exe ./cmd/factquay
 $env:FQ_TOKEN = $agent
 ./factquay.exe --help
 ./factquay.exe schema show candidates --json
 ./factquay.exe records find candidates --limit 10 --fields id,title,revision --json
 ~~~
 
-在 MCP 客户端将启动命令设为构建出的绝对路径，参数为 mcp，传入 FQ_URL 和仅有分析权限的 FQ_TOKEN。也可用 docker compose exec -T -e FQ_TOKEN app factquay mcp。凭据通过宿主的安全存储注入。也可用支持 Bearer 凭据的本机 MCP 客户端连接 http://127.0.0.1:8077/mcp，使用分析员身份。无状态 HTTP 入口只支持 POST，不提供 OAuth 登录和浏览器跨域调用。后台凭据和主管会话不可继承。具体可用命令见 [client.go](../client.go)。
+在 MCP 客户端将启动命令设为构建出的绝对路径，参数为 mcp，传入 FQ_URL 和仅有分析权限的 FQ_TOKEN。也可用 docker compose exec -T -e FQ_TOKEN app factquay mcp。凭据通过宿主的安全存储注入。也可用支持 Bearer 凭据的本机 MCP 客户端连接 http://127.0.0.1:8077/mcp，使用分析员身份。无状态 HTTP 入口只支持 POST，不提供 OAuth 登录和浏览器跨域调用。后台凭据和主管会话不可继承。具体可用命令见 [接口清单](../internal/client/endpoints.go)。
 
 ## 从一个受控来源连续采集
 

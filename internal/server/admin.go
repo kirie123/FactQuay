@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"encoding/hex"
@@ -31,17 +31,17 @@ func (q *request) admin() M {
 		return M{"events": list}
 	}
 	q.allow("admin")
-	actor := q.input.str("actor")
-	require(safeID.MatchString(actor) && actor != q.actor)
+	actor := q.input.Str("actor")
+	require(validID(actor) && actor != q.actor)
 	switch q.op {
 	case "POST /admin/v1/members":
-		role := q.input.str("role")
+		role := q.input.Str("role")
 		require(validRole(role))
-		digest, e := hex.DecodeString(q.input.str("digest"))
+		digest, e := hex.DecodeString(q.input.Str("digest"))
 		require(e == nil && len(digest) == 32)
 		ttl := integer(q.input["ttl_minutes"])
 		require(ttl > 0 && ttl <= 1440)
-		sponsor, purpose := q.input.str("sponsor"), q.input.str("purpose")
+		sponsor, purpose := q.input.Str("sponsor"), q.input.Str("purpose")
 		if sponsor != "" {
 			require(role == "analyst" && len(purpose) > 0 && len(purpose) <= 256 && ttl <= 60)
 			var permitted bool

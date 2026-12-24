@@ -29,10 +29,12 @@ try {
     $env:FQ_CHECK_ROUTES = '1'
     Invoke-FactQuayGo mod verify
     Invoke-FactQuayGo vet ./...
-    Invoke-FactQuayGo test -count=1 -cover ./...
+    New-Item -ItemType Directory -Path .local -Force | Out-Null
+    Invoke-FactQuayGo test -count=1 '-coverpkg=github.com/kirie123/FactQuay/...' '-coverprofile=.local/coverage.out' ./...
+    Invoke-FactQuayGo tool cover '-func=.local/coverage.out' | Select-Object -Last 1
     if ($Stress) {
         $env:FQ_STRESS = '1'
-        Invoke-FactQuayGo test -count=1 -run TestContention -v ./...
+        Invoke-FactQuayGo test -count=1 -run TestContention -v ./internal/server
     }
     if ($Race) {
         $env:FQ_TEST_DATABASE = "postgres://postgres:$($env:POSTGRES_PASSWORD)@127.0.0.1:5432/postgres?sslmode=disable"

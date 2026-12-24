@@ -1,6 +1,6 @@
 # HTTP、MCP 和 CLI
 
-本页为设计契约。当前命令通过 `factquay --help` 查看，命令和 HTTP 路径对应关系见 [client.go](../client.go)。管理路由从 /admin/v1 开始，其他业务路由使用 /v1 前缀。当前批准入口仅在独立核对页，先 POST /v1/proposals/{id}/confirmations 获取短期确认，再带原决定、确认码与幂等键提交 decisions。CLI 未提供 proposals review。HTTP /v1 为准，后续用 OpenAPI、JSON Schema 和同一组验收样本校正。所有适配器经过同一操作目录、授权、校验、事务和审计。CLI 不直连数据库，MCP 没有额外权限。下表 HTTP 省略 /v1，CLI 省略 factquay。同步组是宿主接入阶段的扩展。
+本页为设计契约。当前命令通过 `factquay --help` 查看，命令和 HTTP 路径对应关系见 [接口清单](../internal/client/endpoints.go)。管理路由从 /admin/v1 开始，其他业务路由使用 /v1 前缀。当前批准入口仅在独立核对页，先 POST /v1/proposals/{id}/confirmations 获取短期确认，再带原决定、确认码与幂等键提交 decisions。CLI 未提供 proposals review。HTTP /v1 为准，后续用 OpenAPI、JSON Schema 和同一组验收样本校正。所有适配器经过同一操作目录、授权、校验、事务和审计。CLI 不直连数据库，MCP 没有额外权限。下表 HTTP 省略 /v1，CLI 省略 factquay。同步组是宿主接入阶段的扩展。
 
 ## 模型和一般客户端
 

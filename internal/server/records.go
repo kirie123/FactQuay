@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"encoding/json"
@@ -25,6 +25,7 @@ func (q *request) get(id string, lock bool) record {
 	check(q.row("select id,collection,revision,owner,state,data from objects where id=$1"+suffix, id).Scan(&v.ID, &v.Collection, &v.Revision, &v.Owner, &v.State, &v.Data))
 	return v
 }
+
 func (q *request) save(v record, kind string) record {
 	if v.ID == "" {
 		v.ID = uid()
@@ -64,6 +65,7 @@ func (q *request) flush() {
 		q.exec("insert into events(tenant,domain,pos,id,revision,kind) values($1,$2,$3,$4,$5,$6)", q.tenant, q.domain, head-int64(len(q.pending)-i-1), c.id, c.revision, c.kind)
 	}
 }
+
 func (q *request) route(r *http.Request) M {
 	p := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	if len(p) < 2 || p[0] != "v1" {
@@ -75,10 +77,10 @@ func (q *request) route(r *http.Request) M {
 	}
 	if q.op == "POST /v1/records/aggregate" {
 		q.allow("manager")
-		c := in.str("collection")
+		c := in.Str("collection")
 		_, ok := collections[c]
 		require(ok)
-		if in.str("group_by") != "state" {
+		if in.Str("group_by") != "state" {
 			fail(403, "FORBIDDEN")
 		}
 		rows, e := q.tx.Query(q, "select state,count(*) from objects where collection=$1 group by state having count(*)>=3 order by state", c)
@@ -125,8 +127,8 @@ func (q *request) route(r *http.Request) M {
 		if len(p) == 4 && r.Method == "POST" && p[3] == "activities" {
 			q.allow("manager", "sales", "engineer")
 			v := q.get(p[2], true)
-			require(v.State == "open" && in.str("note") != "")
-			return M{"activity": q.save(record{Collection: "activities", Owner: q.actor, Data: M{"parent": v.ID, "note": in.str("note")}}, "activity.created")}
+			require(v.State == "open" && in.Str("note") != "")
+			return M{"activity": q.save(record{Collection: "activities", Owner: q.actor, Data: M{"parent": v.ID, "note": in.Str("note")}}, "activity.created")}
 		}
 		q.allow("sales", "manager")
 		v := q.get(p[2], true)
@@ -145,8 +147,8 @@ func (q *request) route(r *http.Request) M {
 			v.Owner = q.actor
 		case len(p) == 4 && r.Method == "POST" && p[3] == "transfers":
 			q.allow("manager")
-			require(v.Owner == in.str("previous_owner"))
-			v.Owner = in.str("owner")
+			require(v.Owner == in.Str("previous_owner"))
+			v.Owner = in.Str("owner")
 			var ok bool
 			check(q.row("select exists(select 1 from identities where tenant=$1 and domain=$2 and actor=$3 and not revoked and expires>now() and kind in ('manager','sales'))", q.tenant, q.domain, v.Owner).Scan(&ok))
 			require(ok)
@@ -154,8 +156,8 @@ func (q *request) route(r *http.Request) M {
 			if v.Owner != q.actor {
 				q.allow("manager")
 			}
-			require(in.str("title") != "")
-			v.Data["title"] = in.str("title")
+			require(in.Str("title") != "")
+			v.Data["title"] = in.Str("title")
 		default:
 			fail(404, "NOT_FOUND")
 		}

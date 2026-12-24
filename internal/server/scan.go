@@ -1,17 +1,19 @@
-package main
+package server
 
 import (
 	"errors"
-	"github.com/jackc/pgx/v5"
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func integer(v any) int { n, e := strconv.Atoi(toText(v)); require(e == nil && n >= 0); return n }
+
 func (q *request) scan(r *http.Request, p []string) M {
 	in := q.input
-	w := in.str("watch_id")
+	w := in.Str("watch_id")
 	if p[1] == "watches" && len(p) >= 3 && r.Method == "GET" {
 		q.allow("sales", "analyst", "engineer", "manager")
 		w = p[2]
@@ -32,8 +34,8 @@ func (q *request) scan(r *http.Request, p []string) M {
 	}
 	if q.op == "POST /v1/watches" {
 		q.allow("manager")
-		require(safeID.MatchString(w) && safeID.MatchString(in.str("collector")))
-		q.exec("insert into watches(tenant,domain,id,collector) values($1,$2,$3,$4)", q.tenant, q.domain, w, in.str("collector"))
+		require(validID(w) && validID(in.Str("collector")))
+		q.exec("insert into watches(tenant,domain,id,collector) values($1,$2,$3,$4)", q.tenant, q.domain, w, in.Str("collector"))
 		return M{"watch_id": w}
 	}
 	if p[1] == "extractions" {
@@ -51,7 +53,7 @@ func (q *request) scan(r *http.Request, p []string) M {
 		}
 		generation++
 		lease = uid()
-	} else if !live || generation != integer(in["generation"]) || lease != in.str("lease_id") {
+	} else if !live || generation != integer(in["generation"]) || lease != in.Str("lease_id") {
 		fail(409, "LEASE_LOST")
 	}
 	if claim || len(p) == 4 && p[1] == "leases" && p[2] == lease && p[3] == "renew" && r.Method == "POST" {
@@ -62,11 +64,11 @@ func (q *request) scan(r *http.Request, p []string) M {
 	if q.op != "POST /v1/ingest-batches" {
 		fail(404, "NOT_FOUND")
 	}
-	if version != integer(in["checkpoint_version"]) || cursor != in.str("from") {
+	if version != integer(in["checkpoint_version"]) || cursor != in.Str("from") {
 		fail(409, "VERSION_CONFLICT")
 	}
 	items, ok := in["items"].([]any)
-	next := in.str("next")
+	next := in.Str("next")
 	require(ok && len(items) <= 100 && next != "" && len(next) <= 1024 && cursor != next && in["parsed"] == true)
 	if left < len(items) {
 		fail(429, "RATE_LIMITED")
@@ -74,8 +76,8 @@ func (q *request) scan(r *http.Request, p []string) M {
 	added := 0
 	for _, item := range items {
 		v := object(item)
-		key := v.str("external_id")
-		excerpt := v.str("excerpt")
+		key := v.Str("external_id")
+		excerpt := v.Str("excerpt")
 		rev := integer(v["version"])
 		require(rev > 0 && key != "" && len(key) <= 256 && excerpt != "" && len(excerpt) <= 4096)
 		var old int
@@ -113,7 +115,7 @@ func (q *request) extract(r *http.Request, p []string) M {
 		var id, text string
 		var gen int
 		var until time.Time
-		e := q.row("with picked as (select id from extracts where watch_id=$1 and (state='ready' or (state='leased' and expires<=clock_timestamp())) order by created,id limit 1 for update skip locked) update extracts set actor=$2, state='leased',generation=generation+1,expires=clock_timestamp()+interval '60 seconds' where id in (select id from picked) returning id,generation,excerpt,expires", in.str("watch_id"), q.actor).Scan(&id, &gen, &text, &until)
+		e := q.row("with picked as (select id from extracts where watch_id=$1 and (state='ready' or (state='leased' and expires<=clock_timestamp())) order by created,id limit 1 for update skip locked) update extracts set actor=$2, state='leased',generation=generation+1,expires=clock_timestamp()+interval '60 seconds' where id in (select id from picked) returning id,generation,excerpt,expires", in.Str("watch_id"), q.actor).Scan(&id, &gen, &text, &until)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return M{"status": "empty"}
 		}
@@ -136,7 +138,7 @@ func (q *request) extract(r *http.Request, p []string) M {
 		return M{"expires_at": until}
 	}
 	require(p[3] == "results")
-	state := in.str("status")
+	state := in.Str("status")
 	require(state == "done" || state == "failed" || state == "retry")
 	if state == "retry" {
 		state = "ready"
@@ -152,7 +154,7 @@ func (q *request) extract(r *http.Request, p []string) M {
 		if stale {
 			state = "superseded"
 		} else {
-			obs = q.save(record{Collection: "observations", State: "pending_review", Owner: q.actor, Data: M{"excerpt": text, "source_version_id": p[2], "watch_id": w, "locator": in.str("locator"), "inference": in.str("inference")}}, "observation.submitted").ID
+			obs = q.save(record{Collection: "observations", State: "pending_review", Owner: q.actor, Data: M{"excerpt": text, "source_version_id": p[2], "watch_id": w, "locator": in.Str("locator"), "inference": in.Str("inference")}}, "observation.submitted").ID
 		}
 	}
 	q.exec("update extracts set state=$2,observation=$3 where id=$1", p[2], state, obs)
