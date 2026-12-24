@@ -8,6 +8,12 @@
 
 支持从空库启动和独立运行，不要求部署大模型或聊天平台。需要持续收集资料时，由获准的外部程序调用采集接口。
 
+## 销售工作台
+
+同一企业可以并行管理多笔商机。每笔商机独立记录参与角色、沟通方向、下一步和销售阶段。销售人员核对跟进，分析员提出变更建议，主管审批。已接入外部主库的租户继续由上游管理正式商机。
+
+[数据模型和操作](docs/sales.md) · [商机评审 Skill](skills/deal-review/SKILL.md) · [销售模拟](internal/server/deal_test.go)
+
 ## 代码导航
 
 从仓库根目录执行 `go build -o factquay ./cmd/factquay` 或 `go run ./cmd/factquay --help`。Windows 可将输出名改为 factquay.exe。容器启动命令和数据卷沿用原配置。
@@ -57,6 +63,6 @@ Go 测试和被测包放在一起。修改业务流程时先从 internal/server 
 
 - 产品与交付先看[发现流程](docs/discovery.md)、[多人协作和事务](docs/collaboration.md)、[试用与验收](docs/acceptance.md)。
 - 接入方看[接口、错误与重试](docs/interfaces.md)、[数据与部署](docs/architecture.md)、[同步和恢复](docs/sync.md)。
-- 工程评审看[权限](docs/access.md)、[资源预算与压测](docs/capacity.md)、[开源 CRM 源码对照](docs/references.md)。
+- 工程评审看[权限](docs/access.md)、[资源预算与压测](docs/capacity.md)、[销售对象与审批机制](docs/sales.md)。
 
-参考源码不进入本项目。建议后续评估 Apache-2.0，当前未授予开源许可。发布前确认贡献权属、许可证、名称和示例数据。
+建议后续评估 Apache-2.0，当前未授予开源许可。发布前确认贡献权属、许可证、名称和示例数据。

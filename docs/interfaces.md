@@ -2,6 +2,8 @@
 
 本页为设计契约。当前命令通过 `factquay --help` 查看，命令和 HTTP 路径对应关系见 [接口清单](../internal/client/endpoints.go)。管理路由从 /admin/v1 开始，其他业务路由使用 /v1 前缀。当前批准入口仅在独立核对页，先 POST /v1/proposals/{id}/confirmations 获取短期确认，再带原决定、确认码与幂等键提交 decisions。CLI 未提供 proposals review。HTTP /v1 为准，后续用 OpenAPI、JSON Schema 和同一组验收样本校正。所有适配器经过同一操作目录、授权、校验、事务和审计。CLI 不直连数据库，MCP 没有额外权限。下表 HTTP 省略 /v1，CLI 省略 factquay。同步组是宿主接入阶段的扩展。
 
+当前[销售操作与字段](sales.md)另含商机评审、角色管理、下一步和结构化跟进。
+
 ## 模型和一般客户端
 
 | 意图 | HTTP | MCP 工具 | CLI |
@@ -9,6 +11,7 @@
 | 身份、操作、限制和模板版本 | GET /context | fq_context | whoami |
 | 可见集合及字段、关系、动作 | GET /collections、GET /collections/{id}/schema | fq_collections、fq_describe | collections list、schema show |
 | 受控查询、只取所需字段 | POST /records/search、GET /records/{id} | fq_search、fq_get | records find、records get |
+| 商机简报、角色及待确认事项 | GET /opportunities/{id}/brief | fq_deal_brief | opportunities brief |
 | 关联及授权的证据片段 | GET /records/{id}/edges、GET /claims/{id}/evidence | fq_related、fq_evidence | records related、claims evidence |
 | 待领、我的、逾期、待审等 | GET /queues/{view} | fq_queue | queues list |
 | 主题、覆盖、积压、预算和缺口 | GET /watches/{id}、GET /watches/{id}/health | fq_watch、fq_health | watches get、watches health |
@@ -16,7 +19,7 @@
 | 预览及提出更改 | POST /proposals/preview、POST /proposals | fq_preview、fq_propose | proposals preview、proposals create |
 | 查看提案及操作回执 | GET /proposals/{id}、GET /receipts/{id} | fq_proposal、fq_receipt | proposals get、receipts get |
 | 查看上次以来的可见变化摘要 | GET /watches/{id}/digest | fq_digest | watches digest |
-| 受限计数与已批准分组，后续 | POST /records/aggregate | fq_aggregate | records aggregate |
+| 受限计数，主管按状态或商机阶段分组 | POST /records/aggregate | fq_aggregate | records aggregate |
 
 工具发现先返回上下文、集合和结构，按角色加载查询或提议组。策略变化后重新发现，执行仍逐次鉴权。digest 是按主题、时段和授权裁剪的回顾，可重读，不产生消费确认。个人要找新方向时可用相同提案接口提交 hypothesis.create，无企业或预算前置条件。
 

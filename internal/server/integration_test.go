@@ -194,7 +194,7 @@ func TestRecords(t *testing.T) {
 		defer cs.Close()
 		tools, e := cs.ListTools(ctx, nil)
 		check(e)
-		if len(tools.Tools) != 16 {
+		if len(tools.Tools) != 17 {
 			t.Fatal(len(tools.Tools))
 		}
 		for _, tool := range tools.Tools {
@@ -232,6 +232,7 @@ func TestRecords(t *testing.T) {
 			invoke(name, M{"id": "W"})
 		}
 		invoke("fq_context", M{})
+
 		invoke("fq_collections", M{})
 		invoke("fq_describe", M{"id": "candidates"})
 		invoke("fq_queue", M{"id": "mine"})
@@ -250,6 +251,7 @@ func TestRecords(t *testing.T) {
 		if status != 202 || replay.Str("proposal_id") != pid {
 			t.Fatalf("cross adapter retry: %v", replay)
 		}
+		testDealScenario(t, invoke, call, issue, b, mgr, token, other)
 		for _, tool := range tools.Tools {
 			if !called[tool.Name] {
 				t.Errorf("unexercised: %s", tool.Name)
@@ -490,8 +492,12 @@ func TestRecords(t *testing.T) {
 		}
 		opportunity := uid()
 		exec("insert into objects(tenant,domain,id,collection,data) values($1,'sales',$2,'opportunities','{}')", b, opportunity)
-		approve("opportunity.advance", opportunity, 1, M{"title": "Contract", "stage": "won", "amount": "120.50", "currency": "CNY", "reason": "signed"})
-		payment := approve("payment.record", opportunity, 2, M{"title": "receipt", "payment_ref": "P-1", "amount": "120.50", "currency": "CNY", "paid_on": "2026-03-01"})
+		approve("opportunity.link", opportunity, 1, M{"title": "Bind", "company_id": company})
+		if object(call(rep, "GET", "opportunities/"+opportunity+"/brief", "", "", 200)["company"]).Str("id") != company {
+			t.Fatal("failed to bind legacy opportunity")
+		}
+		approve("opportunity.advance", opportunity, 2, M{"title": "Contract", "stage": "won", "amount": "120.50", "currency": "CNY", "reason": "signed"})
+		payment := approve("payment.record", opportunity, 3, M{"title": "receipt", "payment_ref": "P-1", "amount": "120.50", "currency": "CNY", "paid_on": "2026-03-01"})
 		body, _ = json.Marshal(call(rep, "GET", "records/"+payment, "", "", 200))
 		if strings.Contains(string(body), "120.50") {
 			t.Error("amount leaked")
@@ -643,6 +649,9 @@ func TestRecords(t *testing.T) {
 		code := call(me, "POST", path+"/confirmations", uid(), decision, 200).Str("confirmation")
 		call(me, "POST", path+"/decisions", uid(), strings.TrimSuffix(decision, "}")+",\"confirmation\":\""+code+"\"}", 200)
 		agent := issue(external, "company", "analyst")
+		for kind := range dealCommands {
+			call(agent, "POST", "proposals", uid(), `{"kind":"`+kind+`"}`, 403)
+		}
 		call(agent, "POST", "proposals", uid(), `{"kind":"candidate.convert"}`, 403)
 		exec("insert into objects(tenant,domain,id,collection,data) values($1,'company','C','candidates','{\"observation\":\"O\"}')", external)
 		call(agent, "POST", "proposals", uid(), `{"kind":"candidate.suggest","target":{"id":"C","revision":1},"values":{"title":"External check"}}`, 202)

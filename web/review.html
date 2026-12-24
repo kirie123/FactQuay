@@ -4,6 +4,7 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f4f5f1;color:#202d2c;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}header{display:flex;align-items:center;gap:20px;padding:16px 4vw;background:#142f30;color:white}header strong{font-size:21px;letter-spacing:.3px}small{font-size:13px;color:#60716d}header small{color:#abcbc0}#logout{margin-left:auto}button,input,select{font:inherit;padding:8px 14px;border-radius:7px;border:1px solid #d2dbd6;background:white;color:#244642}button{cursor:pointer}button:hover,button:focus-visible{outline:2px solid #63a993}.primary{background:#116555;color:white;border-color:#116555}main{max-width:1320px;margin:auto;padding:3vw 4vw}#login{max-width:490px;margin:10vh auto;padding:32px}input{min-width:0;width:100%}form{display:grid;gap:14px}article,form,aside{border:1px solid #dee3dc;background:white;border-radius:12px;padding:22px}h1,h2,p{margin:0 0 12px}h2{font-size:19px}nav,.actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px}.grid{display:grid;grid-template-columns:minmax(260px,36%) 1fr;gap:18px}.row{display:block;text-align:left;width:100%;border:0;border-radius:0;border-bottom:1px solid #e8ece9;padding:14px 8px;overflow-wrap:anywhere}.row small{display:block}article,aside{min-width:0}pre{padding:16px;background:#f3f7f5;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.65 monospace}#status{color:#8b3c24;overflow-wrap:anywhere}#detail input{margin-bottom:12px}[hidden]{display:none!important}@media(max-width:760px){.grid{grid-template-columns:1fr}header{flex-wrap:wrap}}
 dt{font-size:13px;color:#576c65}dd{margin:0 0 12px;white-space:pre-wrap;overflow-wrap:anywhere}dl{border-left:2px solid #c5d9c9;padding:0 14px}form{margin-bottom:16px}nav{align-items:center}article h2{margin-top:12px}#tabs select{max-width:145px}
+details{margin:12px 0;border-top:1px solid #dee3dc;padding-top:10px}summary{cursor:pointer;color:#116555;font-weight:600}.brief{background:#f4f8f6;border-radius:10px;padding:16px;margin-bottom:16px}.brief h3{font-size:14px}.flag{display:inline-block;background:#fae8cb;color:#71400e;padding:3px 10px;margin:3px;border-radius:8px;font-size:13px}.brief .row{background:none}form select{width:100%}
 </style>
 <header><strong>FactQuay</strong><small>事实港　/　工作台</small><span id="identity"></span><button hidden id="logout">退出</button></header>
 <main>
@@ -22,8 +23,46 @@ async function api(path,body,key){
  if(res.status===401){$('work').hidden=true;$('login').hidden=false;token='';$('detail').replaceChildren();$('list').replaceChildren()}
  const obj=await res.json();if(!res.ok)throw Error((obj.code||res.status)+' · 请刷新后核对');return obj
 }
-const labels={observations:'观察',candidates:'候选',opportunities:'商机',activities:'跟进',companies:'企业',contacts:'联系人',payments:'回款',hypotheses:'产品假设',proposals:'提案',suggestions:'外部建议',exceptions:'异常'}
-const fields={title:'标题',next_action:'下一步',next_action_at:'预计时间',inference:'判断',counterevidence:'反证',excerpt:'原文摘录',locator:'原文位置',owner_id:'负责人',source_version_id:'来源版本',kind:'动作',watch_id:'观察主题',reason:'理由',note:'跟进内容',stage:'阶段',currency:'币种',amount:'金额',evidence:'证据记录',expires_at:'有效期',parent:'关联记录'}
+const labels={participants:'项目角色',observations:'观察',candidates:'候选',opportunities:'商机',activities:'跟进',companies:'企业',contacts:'联系人',payments:'回款',hypotheses:'产品假设',proposals:'提案',suggestions:'外部建议',exceptions:'异常'}
+const fields={source_ref:'来源编号',occurred_at:'发生时间',contact_id:'联系人 ID',company_id:'企业 ID',project_ref:'客户内项目编号',contact_detail:'联系信息',registration:'登记编号',jurisdiction:'注册地区代码',role:'项目角色',direction:'沟通方向',title:'标题',next_action:'下一步',next_action_at:'预计时间',inference:'判断',counterevidence:'反证',excerpt:'原文摘录',locator:'原文位置',owner_id:'负责人',source_version_id:'来源版本',kind:'动作',watch_id:'观察主题',reason:'理由',note:'跟进内容',stage:'阶段',currency:'币种',amount:'金额',evidence:'证据记录',expires_at:'有效期',parent:'关联记录'}
+const salesLabels={
+ stage:{discovery:'需求探索',qualified:'需求已核实',quoted:'已报价',negotiating:'协商中',won:'赢单',lost:'输单'},
+ role:{technical:'技术评估',decision:'决策',procurement:'采购',user:'使用',champion:'内部推动',finance:'财务'},
+ direction:{customer:'客户回应',outbound:'我方联系',internal:'内部沟通'}
+}
+const warnings={company_missing:'未关联企业',decision_role_unconfirmed:'尚未确认决策角色',customer_response_unrecorded:'未记录客户回应',awaiting_response:'最近一次对外联系后未记录回复',plan_missing:'缺少下一步或日期',plan_overdue:'下一步已逾期',evidence_changed:'依据发生变化，待核对'}
+function dealForm(d,v,kind,label,names){
+ const section=el('details','')
+ section.append(el('summary',label))
+ d.append(section)
+ editor(section,'提交给主管核对',names,async(values,key)=>{
+ const body={kind,values}
+ if(v)body.target={id:v.id,revision:v.revision}
+ await api('proposals/preview',body)
+ const p=await api('proposals',body,key)
+ await show(p.proposal_id)
+ })
+}
+function dealPanel(d,v,b){
+ const panel=el('section','','brief')
+ panel.append(el('h2','商机评审'),el('small',(salesLabels.stage[b.stage]||b.stage||'阶段未记录')+' · 负责人 '+(b.owner||'待分配')))
+ if(b.company)panel.append(button('企业 · '+b.company.title,()=>show(b.company.id),'row'))
+ if(b.state==='open'){
+ panel.append(el('p',b.next_action?'下一步 · '+b.next_action+'　'+(b.next_action_at||''):'下一步待定'))
+ for(const f of b.flags)panel.append(el('span',warnings[f]||f,'flag'))
+ }
+ panel.append(el('h3','项目角色 · '+b.participant_count))
+ for(const p of b.participants)panel.append(button(p.name+' · '+salesLabels.role[p.role]+' · '+p.source_ref,()=>show(p.contact_id),'row'))
+ if(b.participants_truncated)panel.append(el('small','仅展示前 10 条角色，请查询完整参与记录'))
+ for(const a of b.activities)panel.append(button((salesLabels.direction[a.direction]||'跟进')+' · '+a.excerpt,()=>show(a.id),'row'))
+ d.append(panel)
+ if(who.external_crm||v.state!=='open'||!['sales','manager','analyst'].includes(who.role))return
+ if(!b.company)dealForm(d,v,'opportunity.link','关联企业',['title','company_id'])
+ else for(const [kind,name] of [['participant.add','登记项目角色'],['participant.end','结束项目角色']])dealForm(d,v,kind,name,['title','contact_id','role','source_ref'])
+ dealForm(d,v,'followup.log','登记有来源的跟进',['title','direction','source_ref','occurred_at','note'])
+ dealForm(d,v,'opportunity.plan','修改下一步',['title','next_action','next_action_at'])
+ dealForm(d,v,'opportunity.advance','调整销售阶段',['title','stage','reason'])
+}
 function describe(data){
  const box=el('dl','')
  for(const [name,value] of Object.entries(data||{})){
@@ -39,15 +78,18 @@ function editor(parent,title,names,save){
  const inputs={}
  for(const name of names){
  const label=el('label',fields[name]||name)
- const i=el('input','');i.name=name;i.required=true
- if(name==='next_action_at')i.type='datetime-local'
+ const options=salesLabels[name]
+ const i=el(options?'select':'input','');i.name=name;i.required=true
+ if(options){i.append(new Option('请选择',''));for(const [value,label] of Object.entries(options))if(value!=='discovery')i.append(new Option(label,value))}
+ if(name==='owner_id'&&who.role==='sales')i.value=who.actor
+ if(name==='next_action_at'||name==='occurred_at')i.type='datetime-local'
  inputs[name]=i;label.append(i);form.append(label)
  }
  let key=crypto.randomUUID()
  form.oninput=()=>key=crypto.randomUUID()
  const submit=el('button','提交','primary');form.append(submit)
  form.onsubmit=e=>{e.preventDefault();run(async()=>{
- const values=Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,k==='next_action_at'?new Date(i.value).toISOString():i.value.trim()]))
+ const values=Object.fromEntries(Object.entries(inputs).map(([k,i])=>[k,(k==='next_action_at'||k==='occurred_at')?new Date(i.value).toISOString():i.value.trim()]))
  submit.disabled=true
  try{await save(values,key)}finally{submit.disabled=false}
  })}
@@ -76,6 +118,7 @@ $('login').onsubmit=e=>{e.preventDefault();run(async()=>{
  for(const [k,v] of Object.entries(labels))menu.append(new Option(v,k))
  menu.onchange=()=>{if(menu.value)run(()=>load('collection:'+menu.value,labels[menu.value]))}
  nav.append(menu,button('新增观察',createObservation,'primary'))
+ if(!who.external_crm&&['sales','manager','analyst'].includes(who.role))nav.append(button('新增企业',()=>{++view;const d=$('detail');d.replaceChildren();dealForm(d,null,'company.create','新企业',['title','jurisdiction','registration']);d.querySelector('details').open=true}))
  await load('unassigned','待认领')
 })}
 async function load(key,name,cursor=''){
@@ -86,7 +129,7 @@ async function load(key,name,cursor=''){
  if(!data.items.length)list.append(el('small','暂无待处理记录'))
  for(const item of data.items){
  const b=button(item.title||item.id,()=>show(item.id),'row')
- b.append(el('small',(labels[item.collection]||item.collection)+' · v'+item.revision));list.append(b)
+ b.append(el('small',(labels[item.collection]||item.collection)+(item.stage?' · '+(salesLabels.stage[item.stage]||item.stage):'')+' · v'+item.revision));list.append(b)
  }
  if(cursor)list.append(button('回到首页',()=>load(key,name)))
  if(data.truncated)list.append(button('下一页',()=>load(key,name,data.next_cursor)))
@@ -96,6 +139,16 @@ async function show(id){
  if(view!==current)return
  const d=$('detail')
  d.replaceChildren(el('h2',v.data.title||v.collection),el('small',v.id+' · v'+v.revision+' · '+v.state),describe(v.data))
+ if(v.collection==='opportunities'){
+ const brief=await api('opportunities/'+v.id+'/brief')
+ if(view!==current)return
+ if(brief.revision!==v.revision)throw Error('记录已更新，请重新打开')
+ dealPanel(d,v,brief)
+ }
+ if(v.collection==='companies'&&!who.external_crm&&['sales','manager','analyst'].includes(who.role)){
+ dealForm(d,v,'opportunity.create','新增商机',['title','project_ref','owner_id','next_action','next_action_at'])
+ if(who.role!=='analyst')dealForm(d,v,'contact.create','新增联系人',['title','contact_detail'])
+ }
  const actions=el('div','','actions');d.append(actions)
  const refresh=()=>load(queue,$('heading').textContent)
  const submit=(path,body)=>async()=>{if(path.endsWith('/decisions')){

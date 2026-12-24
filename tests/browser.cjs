@@ -61,6 +61,16 @@ async function run(){
  await page.getByText('暂无待处理记录').waitFor()
  await page.locator('nav select').selectOption('opportunities')
  await page.locator('#list .row').filter({hasText:'Project P17'}).first().waitFor()
+ await page.locator('#list .row').filter({hasText:'Project P17'}).first().click()
+ await page.getByText('商机评审',{exact:true}).waitFor()
+ await page.getByText('未关联企业',{exact:true}).waitFor()
+ await page.getByText('修改下一步',{exact:true}).click()
+ const plan=page.locator('details').filter({hasText:'修改下一步'})
+ await plan.locator('[name=title]').fill('Plan')
+ await plan.locator('[name=next_action]').fill('Verify revised sample')
+ await plan.locator('[name=next_action_at]').fill('2027-04-06T15:30')
+ await plan.locator('button').click()
+ await page.getByText('Verify revised sample',{exact:true}).first().waitFor()
  if(issues.length)throw Error(issues.join('\n'))
  }finally{await browser.close()}
 }

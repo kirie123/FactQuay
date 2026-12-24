@@ -80,10 +80,13 @@ func (q *request) route(r *http.Request) M {
 		c := in.Str("collection")
 		_, ok := collections[c]
 		require(ok)
-		if in.Str("group_by") != "state" {
+		group := "state"
+		if c == "opportunities" && in.Str("group_by") == "stage" {
+			group = "coalesce(data->>'stage','unknown')"
+		} else if in.Str("group_by") != "state" {
 			fail(403, "FORBIDDEN")
 		}
-		rows, e := q.tx.Query(q, "select state,count(*) from objects where collection=$1 group by state having count(*)>=3 order by state", c)
+		rows, e := q.tx.Query(q, "select "+group+",count(*) from objects where collection=$1 group by 1 having count(*)>=3 order by 1", c)
 		check(e)
 		defer rows.Close()
 		counts := M{}
@@ -105,6 +108,9 @@ func (q *request) route(r *http.Request) M {
 		return q.scan(r, p)
 	}
 	q.allow("sales", "manager", "engineer", "analyst")
+	if len(p) == 4 && p[1] == "opportunities" && p[3] == "brief" && r.Method == "GET" {
+		return q.dealBrief(p[2])
+	}
 	if len(p) == 3 && p[1] == "receipts" && r.Method == "GET" {
 		var m M
 		check(q.row("select response from receipts where actor=$1 and id::text=$2", q.actor, p[2]).Scan(&m))

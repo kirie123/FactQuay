@@ -30,6 +30,9 @@ func (q *request) workflow(r *http.Request, p []string) M {
 	case "POST /v1/proposals/preview", "POST /v1/proposals":
 		q.allow("sales", "manager", "analyst")
 		kind := in.Str("kind")
+		if q.externalCRM && isDealCommand(kind) {
+			fail(403, "EXTERNAL_AUTHORITY")
+		}
 		if q.externalCRM {
 			switch kind {
 			case "candidate.convert", "opportunity.advance", "payment.record", "company.create", "contact.create":
@@ -39,8 +42,11 @@ func (q *request) workflow(r *http.Request, p []string) M {
 		values := object(in["values"])
 		require(values.Str("title") != "")
 		salesKind := kind == "company.create" || kind == "contact.create" || kind == "opportunity.advance" || kind == "payment.record"
+		data := M{"kind": kind, "title": values.Str("title"), "values": values, "inference": in.Str("inference"), "counterevidence": in.Str("counterevidence")}
 		template, templated := templates[kind]
-		if templated {
+		if isDealCommand(kind) {
+			q.prepareDeal(kind, values, data)
+		} else if templated {
 			template.validate(values)
 		} else {
 			for k := range values {
@@ -53,7 +59,7 @@ func (q *request) workflow(r *http.Request, p []string) M {
 				}
 			}
 		}
-		data := M{"kind": kind, "title": values.Str("title"), "values": values, "inference": in.Str("inference"), "counterevidence": in.Str("counterevidence")}
+
 		switch kind {
 		case "company.create", "contact.create", "opportunity.advance", "payment.record":
 			q.salesProposal(kind, values, data)
@@ -83,7 +89,7 @@ func (q *request) workflow(r *http.Request, p []string) M {
 				require(values.Str("reason") != "")
 			}
 		default:
-			require(templated && in.Str("inference") != "")
+			require(isDealCommand(kind) || templated && in.Str("inference") != "")
 		}
 		if q.op == "POST /v1/proposals/preview" {
 			return M{"changes": data, "requires": "manager"}
@@ -233,7 +239,9 @@ func (q *request) decide(id string) M {
 		}
 		values := object(prop.Data["values"])
 		kind := prop.Data.Str("kind")
-		if kind == "company.create" || kind == "contact.create" || kind == "opportunity.advance" || kind == "payment.record" {
+		if isDealCommand(kind) {
+			q.applyDeal(kind, values, source, &prop)
+		} else if kind == "company.create" || kind == "contact.create" || kind == "opportunity.advance" || kind == "payment.record" {
 			q.applySales(kind, values, &source, &prop)
 		} else {
 			target := record{Owner: prop.Owner, Data: values}
@@ -250,6 +258,7 @@ func (q *request) decide(id string) M {
 				switch kind {
 				case "candidate.convert":
 					target.Collection = "opportunities"
+					target.Data["stage"] = "discovery"
 					target.Owner = values.Str("owner_id")
 					var ok bool
 					check(q.row("select exists(select from identities where tenant=$1 and domain=$2 and actor=$3 and not revoked and expires>now() and kind in ('sales','manager'))", q.tenant, q.domain, target.Owner).Scan(&ok))

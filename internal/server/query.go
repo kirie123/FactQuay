@@ -12,9 +12,10 @@ var collections = map[string][]string{
 	"contacts":      {"title", "parent", "from", "until"},
 	"payments":      {"title", "parent", "paid_on"},
 	"candidates":    {"title", "project", "observation", "result"},
-	"opportunities": {"title", "project", "parent", "next_action", "next_action_at"},
+	"participants":  {"title", "parent", "company_id", "contact_id", "role", "source_ref", "end_ref"},
+	"opportunities": {"stage", "company_id", "project_ref", "title", "project", "parent", "next_action", "next_action_at"},
 	"observations":  {"excerpt", "source_version_id", "watch_id", "locator", "parent"},
-	"activities":    {"parent", "note"},
+	"activities":    {"title", "parent", "note", "direction", "source_ref", "occurred_at"},
 	"proposals":     {"title", "parent", "inference", "counterevidence", "result"},
 	"hypotheses":    {"title", "next_action", "next_action_at"},
 	"suggestions":   {"title", "parent"},
@@ -43,10 +44,23 @@ func (q *request) query(r *http.Request, p []string) M {
 		if !ok {
 			fail(404, "NOT_FOUND")
 		}
-		return M{"collection": p[2], "fields": fields, "schema_version": 1}
+		out := M{"collection": p[2], "fields": fields, "schema_version": 1}
+		if p[2] == "opportunities" || p[2] == "companies" {
+			actions := map[string][]string{}
+			if !q.externalCRM && q.role != "engineer" {
+				for name, keys := range dealCommands {
+					if (p[2] == "companies") == (name == "opportunity.create") {
+						actions[name] = append([]string{"title"}, keys...)
+					}
+				}
+			}
+			out["proposal_fields"] = actions
+			out["schema_version"] = 2
+		}
+		return out
 	case len(p) == 4 && p[1] == "records" && p[3] == "edges" && r.Method == "GET":
 		v := q.get(p[2], false)
-		cond = "(data->>'parent'=" + bind(v.ID) + " or id=nullif(" + bind(v.Data.Str("parent")) + "::text,''))"
+		cond = "(data->>'parent'=" + bind(v.ID) + " or id=nullif(" + bind(v.Data.Str("parent")) + "::text,'') or data->>'company_id'=" + bind(v.ID) + " or data->>'contact_id'=" + bind(v.ID) + " or id=" + bind(v.Data.Str("company_id")) + " or id=" + bind(v.Data.Str("contact_id")) + ")"
 	case len(p) == 3 && p[1] == "queues" && r.Method == "GET":
 		switch p[2] {
 		case "mine":
@@ -89,7 +103,7 @@ func (q *request) query(r *http.Request, p []string) M {
 				switch k {
 				case "owner", "id", "state":
 					cond += " and " + k + "=" + bind(s)
-				case "title", "parent", "watch_id":
+				case "title", "parent", "watch_id", "stage", "company_id", "contact_id", "role", "direction", "project_ref":
 					cond += " and data->>'" + k + "'=" + bind(s)
 				case "notice":
 					cond += " and data->'identity'->>'notice'=" + bind(s)
@@ -106,7 +120,7 @@ func (q *request) query(r *http.Request, p []string) M {
 		require(ok && len(fields) > 0 && len(fields) <= 32)
 		for _, field := range fields {
 			switch field {
-			case "id", "collection", "owner", "state", "title", "revision":
+			case "id", "collection", "owner", "state", "title", "revision", "stage", "company_id", "next_action", "next_action_at", "contact_id", "role":
 			default:
 				fail(403, "FORBIDDEN")
 			}
@@ -129,7 +143,7 @@ func (q *request) query(r *http.Request, p []string) M {
 		}
 		cursor = from
 	}
-	sql := "select id,collection,revision,owner,state,left(coalesce(data->>'title',data->>'excerpt',data->>'note',''),128) from objects where " + cond + " and id>" + bind(cursor) + " order by id limit " + bind(count+1)
+	sql := "select id,collection,revision,owner,state,left(coalesce(data->>'title',data->>'excerpt',data->>'note',''),128),coalesce(data->>'stage',''),coalesce(data->>'company_id',''),left(coalesce(data->>'next_action',''),128),left(coalesce(data->>'next_action_at',''),64),coalesce(data->>'contact_id',''),coalesce(data->>'role','') from objects where " + cond + " and id>" + bind(cursor) + " order by id limit " + bind(count+1)
 	rows, e := q.tx.Query(q, sql, args...)
 	check(e)
 	defer rows.Close()
@@ -142,8 +156,17 @@ func (q *request) query(r *http.Request, p []string) M {
 		}
 		var id, c, owner, state, title string
 		var rev int
-		check(rows.Scan(&id, &c, &rev, &owner, &state, &title))
+		var stage, company, action, due, contact, role string
+		check(rows.Scan(&id, &c, &rev, &owner, &state, &title, &stage, &company, &action, &due, &contact, &role))
 		item := M{"id": id, "collection": c, "owner": owner, "state": state, "title": title, "revision": rev}
+		if c == "opportunities" || c == "participants" || in["fields"] != nil {
+			item["stage"] = stage
+			item["company_id"] = company
+			item["next_action"] = action
+			item["next_action_at"] = due
+			item["contact_id"] = contact
+			item["role"] = role
+		}
 		if fields, ok := in["fields"]; ok {
 			list, ok := fields.([]any)
 			require(ok && len(list) <= 32)

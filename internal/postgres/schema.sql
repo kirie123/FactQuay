@@ -33,6 +33,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS project_keys ON objects(tenant,domain,collecti
 CREATE UNIQUE INDEX IF NOT EXISTS template_keys ON objects(tenant,domain,collection,(data->>'business_key')) WHERE data ? 'business_key';
 CREATE UNIQUE INDEX IF NOT EXISTS registered_company ON objects(tenant,domain,(data->>'jurisdiction'),(data->>'registration')) WHERE collection='companies';
 CREATE UNIQUE INDEX IF NOT EXISTS payment_reference ON objects(tenant,domain,(data->>'payment_ref')) WHERE collection='payments';
+CREATE UNIQUE INDEX IF NOT EXISTS active_participant ON objects(tenant,domain,(data->>'parent'),(data->>'contact_id'),(data->>'role')) WHERE collection='participants' AND state='open';
+CREATE UNIQUE INDEX IF NOT EXISTS activity_source ON objects(tenant,domain,(data->>'parent'),(data->>'source_ref')) WHERE collection='activities' AND data ? 'source_ref';
+CREATE INDEX IF NOT EXISTS company_edges ON objects(tenant,domain,(data->>'company_id'),id);
+CREATE INDEX IF NOT EXISTS contact_edges ON objects(tenant,domain,(data->>'contact_id'),id);
+CREATE INDEX IF NOT EXISTS deal_stage ON objects(tenant,domain,(data->>'stage'),id) WHERE collection='opportunities';
 CREATE INDEX IF NOT EXISTS collection_page ON objects(tenant,domain,collection,id);
 CREATE INDEX IF NOT EXISTS open_queue ON objects(tenant,domain,id) WHERE state='pending_review';
 CREATE INDEX IF NOT EXISTS unassigned ON objects(tenant,domain,id) WHERE state='open' AND owner='' AND collection='candidates';
